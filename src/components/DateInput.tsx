@@ -94,13 +94,11 @@ export function DateInput({ name, value, defaultValue, onChange, required, min, 
   }
 
   function openPicker() {
-    const p = pickRef.current;
-    if (!p) return;
+    // Phones open the picker from the tap itself; computers need showPicker (not in every browser).
     try {
-      p.showPicker();
+      pickRef.current?.showPicker();
     } catch {
-      p.focus();
-      p.click();
+      /* the tap already opened it, or the browser has no showPicker */
     }
   }
 
@@ -110,7 +108,7 @@ export function DateInput({ name, value, defaultValue, onChange, required, min, 
   const own = cls.filter((c) => !/^mt-/.test(c)).join(" ");
 
   return (
-    <span className={`relative block ${outer}`}>
+    <span className={outer} style={{ position: "relative", display: "block" }}>
       <input
         ref={textRef}
         type="text"
@@ -125,32 +123,34 @@ export function DateInput({ name, value, defaultValue, onChange, required, min, 
         style={{ ...style, paddingRight: 40 }}
         aria-label={rest["aria-label"]}
       />
-      <button
-        type="button"
-        onClick={openPicker}
-        aria-label="Pick a date"
-        className="absolute right-1 top-1/2 -translate-y-1/2 rounded-[7px] px-2 py-1 text-inkMuted hover:text-ink"
+      {/* The calendar icon IS the device's date input, laid invisibly over the icon: a tap on it
+          opens the phone's own picker everywhere. (Opening a hidden input from a separate button
+          is ignored by iPhones and some Android browsers.) On a computer a click also calls showPicker. */}
+      <span
+        className="rounded-[7px] text-inkMuted hover:text-ink"
+        style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", width: 36, height: 34, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" style={{ pointerEvents: "none" }}>
           <rect x="3" y="5" width="18" height="16" rx="2" />
           <path d="M3 10h18M8 3v4M16 3v4" />
         </svg>
-      </button>
-      <input
-        ref={pickRef}
-        type="date"
-        tabIndex={-1}
-        aria-hidden="true"
-        value={iso}
-        min={min}
-        max={max}
-        onChange={(e) => {
-          setText(toText(e.target.value));
-          textRef.current?.setCustomValidity("");
-          commit(e.target.value);
-        }}
-        style={{ position: "absolute", right: 0, bottom: 0, width: 1, height: 1, opacity: 0, pointerEvents: "none", border: 0, padding: 0 }}
-      />
+        <input
+          ref={pickRef}
+          type="date"
+          tabIndex={-1}
+          aria-label="Pick a date"
+          value={iso}
+          min={min}
+          max={max}
+          onClick={openPicker}
+          onChange={(e) => {
+            setText(toText(e.target.value));
+            textRef.current?.setCustomValidity("");
+            commit(e.target.value);
+          }}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", border: 0, padding: 0, margin: 0, fontSize: 16 }}
+        />
+      </span>
       {name && <input type="hidden" name={name} value={iso} />}
     </span>
   );

@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkingBranch } from "@/lib/working-branch";
 import { notifyManagers } from "@/lib/notify";
 import { findHostelRoom } from "@/lib/hostel-rooms";
+import { addDays } from "@/lib/types";
 import { pmsExtend, pmsFrontDesk, pmsSetStatus, pmsWalkIn, type PmsBooking, type PmsErrorCode } from "@/lib/pms";
 import { bangkokDate, cancelStay, pushStayToPms, syncHostelWithPms } from "@/lib/hostel-pms-sync";
 
@@ -111,6 +112,22 @@ export async function checkInGuest(formData: FormData): Promise<Result> {
   }
   const expectedCheckoutDate = expectedCheckoutRaw || null;
 
+  // Check-in date: today unless staff pick an earlier day (a guest who arrived
+  // before it was logged). PMS arrivals keep the PMS booking's own dates.
+  // Same 60-day window the PMS accepts for a walk-in.
+  const today = bangkokDate();
+  const checkInRaw = String(formData.get("check_in_date") || "").trim();
+  let checkInDate = today;
+  if (!formData.get("pms_booking_id") && checkInRaw) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInRaw)) return { ok: false, error: "That check-in date doesn't look right." };
+    if (checkInRaw > today) return { ok: false, error: "The check-in date can't be in the future." };
+    if (checkInRaw < addDays(today, -60)) return { ok: false, error: "The check-in date can only go back 60 days." };
+    checkInDate = checkInRaw;
+    if (expectedCheckoutDate && expectedCheckoutDate <= checkInDate) {
+      return { ok: false, error: "The expected check-out must be after the check-in date." };
+    }
+  }
+
   const passportFiles = formData.getAll("passport_photos").filter((f): f is File => f instanceof File && f.size > 0);
   if (passportFiles.length === 0) return { ok: false, error: "Please attach at least one passport photo." };
   if (passportFiles.length > MAX_PASSPORT_PHOTOS) {
@@ -145,7 +162,7 @@ export async function checkInGuest(formData: FormData): Promise<Result> {
       guestName,
       roomNumber,
       bedNumber,
-      checkIn: bangkokDate(),
+      checkIn: checkInDate,
       checkOut: expectedCheckoutDate,
       bookingSource,
       paymentMethod,
@@ -225,6 +242,18 @@ export async function checkInGuest(formData: FormData): Promise<Result> {
     pms_ref: pmsRef,
     pms_synced_at: pmsBookingId ? new Date().toISOString() : null,
     pms_sync_error: pmsSyncError,
+    // An earlier check-in day keeps the current time of day, in Bangkok time.
+    ...(checkInDate !== today
+      ? {
+          checked_in_at: `${checkInDate}T${new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Asia/Bangkok",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+          }).format(new Date())}+07:00`,
+        }
+      : {}),
   };
   let { error: insertError } = await admin.from("hostel_stays").insert({ id: stayId, org_id: guard.orgId, ...row });
 

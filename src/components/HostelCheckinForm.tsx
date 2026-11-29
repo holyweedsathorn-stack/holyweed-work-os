@@ -6,6 +6,8 @@ import { checkInGuest, type BookingSource, type PaymentMethod } from "@/app/cloc
 import { HOSTEL_ROOMS, findHostelRoom } from "@/lib/hostel-rooms";
 import { compressImage } from "@/lib/compress-image";
 import { DateInput } from "@/components/DateInput";
+import { fmtDate } from "@/lib/dates";
+import { addDays, bangkokToday } from "@/lib/types";
 
 const BOOKING_SOURCES: { id: BookingSource; label: string }[] = [
   { id: "booking_com", label: "Booking.com" },
@@ -131,6 +133,7 @@ export type CheckinPrefill = {
   guestName: string;
   roomNumber: string; // "" when the PMS unit doesn't match a room in HOSTEL_ROOMS
   bedNumber: string;
+  checkInDate: string;
   expectedCheckoutDate: string;
   bookingSource: BookingSource | "";
   paymentMethod: PaymentMethod;
@@ -151,6 +154,7 @@ export function HostelCheckinForm({
   onCancel?: () => void;
 } = {}) {
   const router = useRouter();
+  const today = bangkokToday();
   const formRef = useRef<HTMLFormElement>(null);
   const passportRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
@@ -333,6 +337,28 @@ export function HostelCheckinForm({
               </label>
             )}
           </div>
+
+          {prefill ? (
+            <div className="text-[12px] font-semibold text-inkSecondary">
+              Check-in date
+              <div className="text-[14px] font-normal text-ink mt-1.5">
+                {fmtDate(prefill.checkInDate)} <span className="text-inkMuted text-[12px]">· from the PMS booking</span>
+              </div>
+            </div>
+          ) : (
+            <label className="text-[12px] font-semibold text-inkSecondary block">
+              Check-in date
+              <DateInput
+                name="check_in_date"
+                defaultValue={today}
+                max={today}
+                min={addDays(today, -60)}
+                required
+                className="w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent mt-1.5"
+                style={{ borderColor: "var(--line-strong)", background: "var(--surface)", minHeight: 46 }}
+              />
+            </label>
+          )}
 
           <label className="text-[12px] font-semibold text-inkSecondary block">
             Expected check-out date (optional)
