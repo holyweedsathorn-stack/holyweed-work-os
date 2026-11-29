@@ -18,6 +18,7 @@ function toPrefill(b: PmsBooking): CheckinPrefill {
     guestName: b.guestName,
     roomNumber,
     bedNumber,
+    checkInDate: b.checkIn,
     expectedCheckoutDate: b.checkOut,
     bookingSource: sourceForPmsChannel(b.channel),
     paymentMethod: paymentForPmsChannel(b.channel),
