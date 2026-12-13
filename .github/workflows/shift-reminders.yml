@@ -1,0 +1,37 @@
+# Clock-in / clock-out reminders.
+#
+# Vercel Hobby only runs its own crons once a day, so GitHub runs this one
+# every 5 minutes instead. It just calls the app; all the logic (and the
+# once-per-shift de-duplication) lives in src/app/api/cron/shift-reminders.
+#
+# Needs a repository secret CRON_SECRET with the same value as the
+# CRON_SECRET environment variable on Vercel.
+#
+# GitHub can start scheduled runs late at busy times, and pauses schedules in
+# a public repo after 60 days without any commits — re-enable it from the
+# Actions tab if that happens.
+name: Shift reminders
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: shift-reminders
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Send due reminders
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body -sS --max-time 60 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://holyweed-work-os.vercel.app/api/cron/shift-reminders
