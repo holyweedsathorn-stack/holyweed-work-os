@@ -15,10 +15,12 @@ import { sendTestNotification } from "@/app/notification-test-actions";
  */
 export function EnableNotifications() {
   // "on" = this device is subscribed: show the small "send me a test" row
-  // instead of the banner.
-  const [status, setStatus] = useState<"checking" | "offer" | "asking" | "denied" | "on" | "hidden">(
-    "checking"
-  );
+  // instead of the banner. "unsupported" / "denied" / "off" (banner was
+  // dismissed) show a one-line row saying why, so staff are never left with
+  // no way to turn notifications on and no idea why.
+  const [status, setStatus] = useState<
+    "checking" | "offer" | "asking" | "unsupported" | "denied" | "off" | "on"
+  >("checking");
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<{ state: "idle" | "sending" } | { state: "sent" | "failed"; message: string }>({
     state: "idle",
@@ -29,13 +31,14 @@ export function EnableNotifications() {
 
     (async () => {
       if (!pushSupported()) {
-        if (!cancelled) setStatus("hidden");
+        if (!cancelled) setStatus("unsupported");
         return;
       }
 
       const permission = pushPermission();
       if (permission === "denied") {
-        if (!cancelled) setStatus("hidden"); // Was denied at the OS/browser level — nothing we can do here.
+        // Denied at the OS/browser level: the app can't re-ask, only explain.
+        if (!cancelled) setStatus("denied");
         return;
       }
 
@@ -46,7 +49,7 @@ export function EnableNotifications() {
 
       try {
         if (window.localStorage.getItem("hw-notify-dismissed") === "1") {
-          if (!cancelled) setStatus("hidden");
+          if (!cancelled) setStatus("off");
           return;
         }
       } catch {
@@ -74,7 +77,7 @@ export function EnableNotifications() {
   }
 
   function dismiss() {
-    setStatus("hidden");
+    setStatus("off");
     try {
       window.localStorage.setItem("hw-notify-dismissed", "1");
     } catch {
@@ -99,7 +102,34 @@ export function EnableNotifications() {
     }
   }
 
-  if (status === "checking" || status === "hidden") return null;
+  if (status === "checking") return null;
+
+  if (status === "unsupported" || status === "denied" || status === "off") {
+    return (
+      <div
+        className="rounded-card px-4 py-3 flex items-center gap-3 flex-wrap"
+        style={{ background: "var(--surface)", border: "1px solid var(--line)" }}
+      >
+        <span className="text-[12.5px] text-inkSecondary flex-1 min-w-[160px]">
+          {status === "unsupported" &&
+            "Notifications can't turn on here. On an iPhone, tap Share → Add to Home Screen, then open the app from your Home Screen."}
+          {status === "denied" &&
+            "Notifications are blocked for this app. Allow them in your phone's settings for this app, then reopen it."}
+          {status === "off" && "Notifications are off on this device."}
+        </span>
+        {status === "off" && (
+          <button
+            type="button"
+            onClick={enable}
+            className="text-[12.5px] font-semibold px-3 py-1.5 rounded-[8px] text-white"
+            style={{ background: "var(--accent)" }}
+          >
+            Turn on
+          </button>
+        )}
+      </div>
+    );
+  }
 
   if (status === "on") {
     return (

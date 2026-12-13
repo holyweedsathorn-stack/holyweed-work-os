@@ -18,13 +18,21 @@ const inputStyle = {
  * per-item history — an announcement isn't something you track state on,
  * just something you fire and confirm.
  */
-export function AnnouncementForm() {
+export function AnnouncementForm({ branches = [] }: { branches?: { slug: string; name: string }[] }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [working, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<number | null>(null);
+  const [sentNames, setSentNames] = useState<string[] | null>(null);
+  const [audience, setAudience] = useState("everyone");
   const [open, setOpen] = useState(false);
+
+  const audiences = [
+    { value: "everyone", label: "Everyone" },
+    { value: "on_shift", label: "On shift now" },
+    ...branches.map((b) => ({ value: `on_shift:${b.slug}`, label: `On shift now · ${b.name}` })),
+  ];
 
   function submit(formData: FormData) {
     setError(null);
@@ -35,7 +43,9 @@ export function AnnouncementForm() {
         return;
       }
       formRef.current?.reset();
+      setAudience("everyone");
       setSentTo(res.sent);
+      setSentNames(res.names ?? null);
       setOpen(false);
       router.refresh();
     });
@@ -65,7 +75,8 @@ export function AnnouncementForm() {
           className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium mb-3"
           style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
         >
-          Sent to {sentTo} {sentTo === 1 ? "person" : "people"}.
+          Sent to {sentTo} {sentTo === 1 ? "person" : "people"}
+          {sentNames && sentNames.length > 0 ? `: ${sentNames.join(", ")}` : ""}.
         </div>
       )}
 
@@ -80,6 +91,34 @@ export function AnnouncementForm() {
 
       {open ? (
         <form ref={formRef} action={submit} className="flex flex-col gap-3">
+          <fieldset className="text-[12px] font-semibold text-inkSecondary">
+            <legend className="mb-1.5">Send to</legend>
+            <input type="hidden" name="audience" value={audience} />
+            <div className="flex gap-2 flex-wrap">
+              {audiences.map((a) => (
+                <button
+                  key={a.value}
+                  type="button"
+                  onClick={() => setAudience(a.value)}
+                  aria-pressed={audience === a.value}
+                  className="rounded-full px-3 py-1.5 text-[12.5px] font-semibold"
+                  style={{
+                    border: `1px solid ${audience === a.value ? "var(--ink)" : "var(--line-strong)"}`,
+                    background: audience === a.value ? "var(--ink)" : "var(--surface)",
+                    color: audience === a.value ? "var(--bg)" : "var(--ink-secondary)",
+                  }}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+            {audience !== "everyone" && (
+              <span className="block text-[11.5px] font-normal text-inkMuted mt-1.5">
+                Rostered for a shift that&apos;s running now, or clocked in within the last 12 hours.
+              </span>
+            )}
+          </fieldset>
+
           <label className="text-[12px] font-semibold text-inkSecondary">
             Title
             <input
@@ -112,7 +151,7 @@ export function AnnouncementForm() {
               className="flex-1 rounded-[11px] text-[15px] font-bold text-white disabled:opacity-60"
               style={{ background: "var(--accent)", minHeight: 50 }}
             >
-              {working ? "Sending…" : "Send to everyone"}
+              {working ? "Sending…" : audience === "everyone" ? "Send to everyone" : "Send to people on shift"}
             </button>
             <button
               type="button"
@@ -127,8 +166,8 @@ export function AnnouncementForm() {
       ) : (
         sentTo === null && (
           <p className="text-[13px] text-inkMuted m-0">
-            Push a message to every staff member and manager at once — a closure, an event, a
-            heads-up.
+            Push a message to everyone, or just to the people on shift right now — a closure, an
+            event, a heads-up.
           </p>
         )
       )}
