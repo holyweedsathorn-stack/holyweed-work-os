@@ -65,7 +65,9 @@ function punctualityFor(entry: TimeEntry, shifts: Shift[], types: ShiftType[]): 
 
   if (!best) return { shift: null, minutesLate: null, late: false };
 
-  const lateMs = clockIn - best.startsAt.getTime();
+  // Whole minutes, the way clock-in times are shown (HH:MM, seconds dropped),
+  // so "Late N min" always equals the shown clock-in minus the rostered start.
+  const minutesLate = Math.floor(clockIn / 60000) - Math.floor(best.startsAt.getTime() / 60000);
   return {
     shift: {
       code: best.s.shift_type,
@@ -73,8 +75,8 @@ function punctualityFor(entry: TimeEntry, shifts: Shift[], types: ShiftType[]): 
       startTime: hhmm(best.type.start_time),
       startsAt: best.startsAt,
     },
-    minutesLate: Math.round(lateMs / 60000),
-    late: lateMs > LATE_GRACE_MINUTES * 60000,
+    minutesLate,
+    late: minutesLate > LATE_GRACE_MINUTES,
   };
 }
 
