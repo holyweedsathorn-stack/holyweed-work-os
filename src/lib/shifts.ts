@@ -116,6 +116,33 @@ export function nextShift<T extends AssignedShift>(
   return best?.s ?? null;
 }
 
+/**
+ * The rostered shift (for this employee) whose start is closest to `at`,
+ * within `windowHours` either side — how a clock-in is tied to the shift it
+ * was for. Used by the Hours page (lateness) and the reminder cron (when a
+ * still-open entry's shift ended).
+ */
+export function closestRosteredShift<T extends AssignedShift & { employee_id: string }>(
+  at: Date,
+  employeeId: string,
+  shifts: T[],
+  types: ShiftType[],
+  windowHours = 4
+): { shift: T; type: ShiftType; startsAt: Date; endsAt: Date } | null {
+  const t = at.getTime();
+  const windowMs = windowHours * 3600000;
+  let best: { shift: T; type: ShiftType; startsAt: Date; endsAt: Date; diff: number } | null = null;
+  for (const s of shifts) {
+    if (s.employee_id !== employeeId) continue;
+    const type = typeFor(types, s.shift_type, s.branch_id);
+    if (!type) continue;
+    const { startsAt, endsAt } = shiftWindow(s.shift_date, type);
+    const diff = Math.abs(t - startsAt.getTime());
+    if (diff <= windowMs && (!best || diff < best.diff)) best = { shift: s, type, startsAt, endsAt, diff };
+  }
+  return best ? { shift: best.shift, type: best.type, startsAt: best.startsAt, endsAt: best.endsAt } : null;
+}
+
 /** A branch-specific definition wins over the org-wide one. */
 export function typeFor(types: ShiftType[], code: ShiftCode, branchId: string | null) {
   return (

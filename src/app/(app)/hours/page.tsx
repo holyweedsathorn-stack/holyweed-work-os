@@ -16,7 +16,7 @@ import {
   addDays,
   type TimeEntry,
 } from "@/lib/types";
-import { hhmm, shiftWindow, typeFor, type ShiftType } from "@/lib/shifts";
+import { closestRosteredShift, hhmm, type ShiftType } from "@/lib/shifts";
 
 /** Minutes after the rostered start before a clock-in counts as late. */
 const LATE_GRACE_MINUTES = 10;
@@ -51,17 +51,7 @@ type Punctuality = {
  */
 function punctualityFor(entry: TimeEntry, shifts: Shift[], types: ShiftType[]): Punctuality {
   const clockIn = new Date(entry.clock_in).getTime();
-  const windowMs = MATCH_WINDOW_HOURS * 3600000;
-  let best: { s: Shift; type: ShiftType; startsAt: Date; diff: number } | null = null;
-
-  for (const s of shifts) {
-    if (s.employee_id !== entry.employee_id) continue;
-    const type = typeFor(types, s.shift_type, s.branch_id);
-    if (!type) continue;
-    const { startsAt } = shiftWindow(s.shift_date, type);
-    const diff = Math.abs(clockIn - startsAt.getTime());
-    if (diff <= windowMs && (!best || diff < best.diff)) best = { s, type, startsAt, diff };
-  }
+  const best = closestRosteredShift(new Date(clockIn), entry.employee_id, shifts, types, MATCH_WINDOW_HOURS);
 
   if (!best) return { shift: null, minutesLate: null, late: false };
 
@@ -70,7 +60,7 @@ function punctualityFor(entry: TimeEntry, shifts: Shift[], types: ShiftType[]): 
   const minutesLate = Math.floor(clockIn / 60000) - Math.floor(best.startsAt.getTime() / 60000);
   return {
     shift: {
-      code: best.s.shift_type,
+      code: best.shift.shift_type,
       label: best.type.label,
       startTime: hhmm(best.type.start_time),
       startsAt: best.startsAt,
