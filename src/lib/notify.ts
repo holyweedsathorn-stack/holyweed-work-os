@@ -1,5 +1,7 @@
 import webpush from "web-push";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { addDays, bangkokToday } from "@/lib/types";
+import { shiftWindow, typeFor, type ShiftCode, type ShiftType } from "@/lib/shifts";
 
 const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY;
@@ -165,6 +167,89 @@ export async function notifyEveryone(input: {
     )
   );
   return { sent: recipients.length };
+}
+
+/**
+ * Message everyone on shift right now — optionally at one branch.
+ *
+ * "On shift now" = rostered for a shift that is running at this moment, OR
+ * clocked in within the last 12 hours and not yet clocked out. The 12-hour
+ * cut-off keeps out someone who simply forgot to clock out yesterday.
+ * Only people with an app login (app_users.employee_id) can be reached.
+ */
+export async function notifyOnShiftNow(input: {
+  orgId: string;
+  branchSlug: string | null;
+  title: string;
+  body: string;
+  link?: string;
+}): Promise<{ sent: number; names: string[] }> {
+  const admin = createAdminClient();
+  const now = new Date();
+  const t = now.getTime();
+  const today = bangkokToday(now);
+
+  const [{ data: branches }, { data: shifts }, { data: types }, { data: open }, { data: users }] =
+    await Promise.all([
+      admin.from("branches").select("id, slug").eq("org_id", input.orgId),
+      admin
+        .from("shifts")
+        .select("employee_id, branch_id, shift_date, shift_type")
+        .eq("org_id", input.orgId)
+        .gte("shift_date", addDays(today, -1))
+        .lte("shift_date", today)
+        .returns<{ employee_id: string; branch_id: string; shift_date: string; shift_type: ShiftCode }[]>(),
+      admin
+        .from("shift_types")
+        .select("id, branch_id, code, label, start_time, duration_minutes, sort_order, active")
+        .eq("org_id", input.orgId)
+        .returns<ShiftType[]>(),
+      admin
+        .from("time_entries")
+        .select("employee_id, branch_id")
+        .eq("org_id", input.orgId)
+        .is("clock_out", null)
+        .gte("clock_in", new Date(t - 12 * 3600000).toISOString())
+        .returns<{ employee_id: string; branch_id: string }[]>(),
+      admin
+        .from("app_users")
+        .select("id, full_name, employee_id")
+        .eq("org_id", input.orgId)
+        .not("employee_id", "is", null)
+        .returns<{ id: string; full_name: string; employee_id: string }[]>(),
+    ]);
+
+  const branchId = input.branchSlug
+    ? (branches ?? []).find((b) => b.slug === input.branchSlug)?.id ?? "__none__"
+    : null;
+  const atBranch = (id: string) => branchId === null || id === branchId;
+
+  const onShift = new Set<string>();
+  for (const s of shifts ?? []) {
+    if (!atBranch(s.branch_id)) continue;
+    const type = typeFor(types ?? [], s.shift_type, s.branch_id);
+    if (!type) continue;
+    const { startsAt, endsAt } = shiftWindow(s.shift_date, type);
+    if (t >= startsAt.getTime() && t < endsAt.getTime()) onShift.add(s.employee_id);
+  }
+  for (const e of open ?? []) {
+    if (atBranch(e.branch_id)) onShift.add(e.employee_id);
+  }
+
+  const recipients = (users ?? []).filter((u) => onShift.has(u.employee_id));
+  await Promise.all(
+    recipients.map((u) =>
+      notify({
+        orgId: input.orgId,
+        recipientAppUserId: u.id,
+        kind: "announcement",
+        title: input.title,
+        body: input.body,
+        link: input.link,
+      })
+    )
+  );
+  return { sent: recipients.length, names: recipients.map((u) => u.full_name) };
 }
 
 /**

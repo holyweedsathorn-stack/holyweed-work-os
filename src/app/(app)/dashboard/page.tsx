@@ -139,7 +139,7 @@ export default async function OverviewPage({
       <PulseBar />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
         <EnableNotifications />
-        <AnnouncementForm />
+        <AnnouncementForm branches={(branches ?? []).map((b) => ({ slug: b.slug, name: b.name }))} />
         <DateRangePicker preset={range.preset} from={range.from} to={range.to} />
 
         <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4">
