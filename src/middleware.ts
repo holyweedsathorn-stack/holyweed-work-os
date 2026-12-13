@@ -17,7 +17,9 @@ export const config = {
      * check in each src/app/api/cron/.../route.ts — letting this middleware run
      * on them first was redirecting the unauthenticated request to
      * /login before that check ever ran.
+     * `.well-known` holds assetlinks.json, which Android fetches signed-out
+     * to confirm the Android app belongs to this site.
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|api/cron|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|txt)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|api/cron|\\.well-known|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|txt)$).*)",
   ],
 };

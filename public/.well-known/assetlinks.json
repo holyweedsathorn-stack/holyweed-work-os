@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.holyweed.workos",
+      "sha256_cert_fingerprints": [
+        "2A:F4:CC:73:A5:57:A5:05:B5:63:6A:9B:C3:4C:3A:36:AA:31:08:BB:A5:68:66:0F:F0:DF:9A:E6:5B:18:5A:20"
+      ]
+    }
+  }
+]
