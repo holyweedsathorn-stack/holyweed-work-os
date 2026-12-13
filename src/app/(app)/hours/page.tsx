@@ -10,9 +10,19 @@ import {
   initials,
   type Branch,
   type Employee,
+  type Shift,
   bangkokDaysAgo,
+  bangkokToday,
+  addDays,
   type TimeEntry,
 } from "@/lib/types";
+import { hhmm, shiftWindow, typeFor, type ShiftType } from "@/lib/shifts";
+
+/** Minutes after the rostered start before a clock-in counts as late. */
+const LATE_GRACE_MINUTES = 10;
+
+/** A clock-in only matches a rostered shift starting within this many hours of it. */
+const MATCH_WINDOW_HOURS = 4;
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +37,66 @@ function rangeStart(days: number) {
   return bangkokDaysAgo(days);
 }
 
+type Punctuality = {
+  /** The rostered shift this entry was matched to, or null if none was close enough. */
+  shift: { code: Shift["shift_type"]; label: string; startTime: string; startsAt: Date } | null;
+  /** Minutes after the rostered start (negative = early). Null when no shift matched. */
+  minutesLate: number | null;
+  late: boolean;
+};
+
+/**
+ * Match a clock-in to the rostered shift (same employee) whose start is
+ * closest to it, within MATCH_WINDOW_HOURS either side.
+ */
+function punctualityFor(entry: TimeEntry, shifts: Shift[], types: ShiftType[]): Punctuality {
+  const clockIn = new Date(entry.clock_in).getTime();
+  const windowMs = MATCH_WINDOW_HOURS * 3600000;
+  let best: { s: Shift; type: ShiftType; startsAt: Date; diff: number } | null = null;
+
+  for (const s of shifts) {
+    if (s.employee_id !== entry.employee_id) continue;
+    const type = typeFor(types, s.shift_type, s.branch_id);
+    if (!type) continue;
+    const { startsAt } = shiftWindow(s.shift_date, type);
+    const diff = Math.abs(clockIn - startsAt.getTime());
+    if (diff <= windowMs && (!best || diff < best.diff)) best = { s, type, startsAt, diff };
+  }
+
+  if (!best) return { shift: null, minutesLate: null, late: false };
+
+  const lateMs = clockIn - best.startsAt.getTime();
+  return {
+    shift: {
+      code: best.s.shift_type,
+      label: best.type.label,
+      startTime: hhmm(best.type.start_time),
+      startsAt: best.startsAt,
+    },
+    minutesLate: Math.round(lateMs / 60000),
+    late: lateMs > LATE_GRACE_MINUTES * 60000,
+  };
+}
+
+function PunctualityChip({ p }: { p: Punctuality }) {
+  if (!p.shift) {
+    return (
+      <span className="chip" style={{ background: "var(--surface-2)", color: "var(--ink-muted)" }}>
+        no shift rostered
+      </span>
+    );
+  }
+  return p.late ? (
+    <span className="chip" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
+      Late {p.minutesLate} min
+    </span>
+  ) : (
+    <span className="chip" style={{ background: "var(--good-soft)", color: "var(--good)" }}>
+      On time
+    </span>
+  );
+}
+
 export default async function HoursPage({
   searchParams,
 }: {
@@ -39,7 +109,13 @@ export default async function HoursPage({
   const from = rangeStart(range.days);
 
   const supabase = await createClient();
-  const [{ data: branches }, { data: employees }, { data: entries }] = await Promise.all([
+  const [
+    { data: branches },
+    { data: employees },
+    { data: entries },
+    { data: rostered },
+    { data: shiftTypes },
+  ] = await Promise.all([
     supabase.from("branches").select("*").returns<Branch[]>(),
     supabase.from("employees").select("*").order("full_name").returns<Employee[]>(),
     supabase
@@ -48,6 +124,18 @@ export default async function HoursPage({
       .gte("clock_in", from + "T00:00:00+07:00")
       .order("clock_in", { ascending: false })
       .returns<TimeEntry[]>(),
+    // One day either side of the range: a clock-in near midnight can match a
+    // shift dated the day before or after it.
+    supabase
+      .from("shifts")
+      .select("id, employee_id, branch_id, shift_date, shift_type")
+      .gte("shift_date", addDays(from, -1))
+      .lte("shift_date", addDays(bangkokToday(), 1))
+      .returns<Shift[]>(),
+    supabase
+      .from("shift_types")
+      .select("id, branch_id, code, label, start_time, duration_minutes, sort_order, active")
+      .returns<ShiftType[]>(),
   ]);
 
   const branchById = Object.fromEntries((branches ?? []).map((b) => [b.id, b]));
@@ -57,13 +145,26 @@ export default async function HoursPage({
     (e) => branch === "all" || branchById[e.branch_id]?.slug === branch
   );
 
+  const punctuality = new Map<string, Punctuality>(
+    scoped.map((e) => [e.id, punctualityFor(e, rostered ?? [], shiftTypes ?? [])])
+  );
+  const lateEntries = scoped.filter((e) => punctuality.get(e.id)?.late);
+
   // Totals per employee
-  const totals = new Map<string, { ms: number; shifts: number; open: boolean }>();
+  const totals = new Map<
+    string,
+    { ms: number; shifts: number; open: boolean; late: number; lateMinutes: number }
+  >();
   for (const e of scoped) {
-    const cur = totals.get(e.employee_id) ?? { ms: 0, shifts: 0, open: false };
+    const cur = totals.get(e.employee_id) ?? { ms: 0, shifts: 0, open: false, late: 0, lateMinutes: 0 };
     cur.ms += entryDurationMs(e);
     cur.shifts += 1;
     if (!e.clock_out) cur.open = true;
+    const p = punctuality.get(e.id);
+    if (p?.late) {
+      cur.late += 1;
+      cur.lateMinutes += p.minutesLate ?? 0;
+    }
     totals.set(e.employee_id, cur);
   }
 
@@ -102,7 +203,7 @@ export default async function HoursPage({
           ))}
         </div>
 
-        <div className="grid gap-3.5 mb-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3.5 mb-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
           <div className="card">
             <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">Total hours</div>
             <div className="num text-[27px] font-semibold mt-2">{fmtDuration(grandMs)}</div>
@@ -114,6 +215,15 @@ export default async function HoursPage({
           <div className="card">
             <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">Shifts logged</div>
             <div className="num text-[27px] font-semibold mt-2">{scoped.length}</div>
+          </div>
+          <div className="card">
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">Late clock-ins</div>
+            <div
+              className="num text-[27px] font-semibold mt-2"
+              style={{ color: lateEntries.length > 0 ? "var(--critical)" : undefined }}
+            >
+              {lateEntries.length}
+            </div>
           </div>
         </div>
 
@@ -128,7 +238,7 @@ export default async function HoursPage({
               <table className="w-full border-collapse">
                 <thead>
                   <tr>
-                    {["Team member", "Branch", "Shifts", "Hours", "Decimal"].map((h, i) => (
+                    {["Team member", "Branch", "Shifts", "Hours", "Decimal", "Late", "Avg late (min)"].map((h, i) => (
                       <th
                         key={h}
                         className="text-[11px] uppercase tracking-wide text-inkMuted font-semibold pb-2.5"
@@ -189,6 +299,22 @@ export default async function HoursPage({
                         >
                           {toDecimalHours(r.ms).toFixed(2)}
                         </td>
+                        <td
+                          className="py-2.5 num text-[13px] text-right"
+                          style={{
+                            borderTop: "1px solid var(--line)",
+                            color: r.late > 0 ? "var(--critical)" : undefined,
+                            fontWeight: r.late > 0 ? 600 : undefined,
+                          }}
+                        >
+                          {r.late}
+                        </td>
+                        <td
+                          className="py-2.5 num text-[13px] text-right text-inkMuted"
+                          style={{ borderTop: "1px solid var(--line)" }}
+                        >
+                          {r.late > 0 ? Math.round(r.lateMinutes / r.late) : "—"}
+                        </td>
                       </tr>
                     );
                   })}
@@ -204,23 +330,93 @@ export default async function HoursPage({
         </div>
 
         <div className="card mt-3.5">
+          <h3 className="font-display text-[15px] font-semibold mb-3.5">Late clock-ins</h3>
+          {lateEntries.length === 0 ? (
+            <p className="text-[13px] text-inkMuted">
+              Nobody clocked in more than {LATE_GRACE_MINUTES} minutes after their rostered start in this period.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    {["Team member", "Date", "Shift", "Rostered start", "Clocked in", "Minutes late"].map((h, i) => (
+                      <th
+                        key={h}
+                        className="text-[11px] uppercase tracking-wide text-inkMuted font-semibold pb-2.5"
+                        style={{ textAlign: i >= 3 ? "right" : "left" }}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lateEntries.map((e) => {
+                    const p = punctuality.get(e.id)!;
+                    return (
+                      <tr key={e.id}>
+                        <td className="py-2.5 text-[13px] font-medium" style={{ borderTop: "1px solid var(--line)" }}>
+                          {empById[e.employee_id]?.full_name}
+                        </td>
+                        <td className="py-2.5 text-[12.5px] text-inkMuted" style={{ borderTop: "1px solid var(--line)" }}>
+                          {fmtDateBKK(e.clock_in)}
+                        </td>
+                        <td className="py-2.5 text-[12.5px]" style={{ borderTop: "1px solid var(--line)" }}>
+                          {p.shift?.label}
+                        </td>
+                        <td
+                          className="py-2.5 num text-[13px] text-right text-inkMuted"
+                          style={{ borderTop: "1px solid var(--line)" }}
+                        >
+                          {p.shift?.startTime}
+                        </td>
+                        <td
+                          className="py-2.5 num text-[13px] text-right"
+                          style={{ borderTop: "1px solid var(--line)" }}
+                        >
+                          {fmtTimeBKK(e.clock_in)}
+                        </td>
+                        <td
+                          className="py-2.5 num text-[13px] text-right font-semibold"
+                          style={{ borderTop: "1px solid var(--line)", color: "var(--critical)" }}
+                        >
+                          {p.minutesLate}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="card mt-3.5">
           <h3 className="font-display text-[15px] font-semibold mb-3.5">Recent shifts</h3>
           {scoped.length === 0 ? (
             <p className="text-[13px] text-inkMuted">Nothing logged yet.</p>
           ) : (
             <div className="flex flex-col">
-              {scoped.slice(0, 15).map((e) => {
+              {scoped.slice(0, 30).map((e) => {
                 const emp = empById[e.employee_id];
+                const p = punctuality.get(e.id)!;
                 return (
                   <div
                     key={e.id}
-                    className="flex items-center justify-between py-2.5 text-[13px] gap-3"
+                    className="flex items-center justify-between py-2.5 text-[13px] gap-3 flex-wrap"
                     style={{ borderTop: "1px solid var(--line)" }}
                   >
                     <span className="font-medium flex-1 min-w-0 truncate">{emp?.full_name}</span>
                     <span className="text-inkMuted text-[12px]">{fmtDateBKK(e.clock_in)}</span>
+                    <span className="text-inkMuted text-[12px] w-[90px]">
+                      {p.shift ? `${p.shift.label} ${p.shift.startTime}` : "—"}
+                    </span>
                     <span className="text-inkMuted text-[12px] w-[110px] text-right">
                       {fmtTimeBKK(e.clock_in)} – {e.clock_out ? fmtTimeBKK(e.clock_out) : "on shift"}
+                    </span>
+                    <span className="w-[120px] text-right">
+                      <PunctualityChip p={p} />
                     </span>
                     <span className="num font-semibold w-[70px] text-right">{fmtDuration(entryDurationMs(e))}</span>
                   </div>
