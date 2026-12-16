@@ -2,12 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  createTemplate,
-  deleteTemplate,
-  createTask,
-  deleteTask,
-} from "@/app/(app)/tasks/actions";
+import { createTask, deleteTask } from "@/app/(app)/tasks/actions";
 import type { Branch, Employee } from "@/lib/types";
 import { DateInput } from "@/components/DateInput";
 
@@ -27,18 +22,16 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 export function TaskManager({
   branches,
   employees,
-  templates,
   tasks,
 }: {
   branches: Branch[];
   employees: Employee[];
-  templates: any[];
   tasks: any[];
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState<"none" | "template" | "task">("none");
+  const [adding, setAdding] = useState<"none" | "task">("none");
 
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) {
     setError(null);
@@ -68,103 +61,6 @@ export function TaskManager({
           {error}
         </div>
       )}
-
-      {/* ---------------- Repeating checklist ---------------- */}
-      <div className="card">
-        <div className="flex items-baseline justify-between mb-1 gap-3 flex-wrap">
-          <h3 className="font-display text-[15px] font-semibold">Shift checklist</h3>
-          <button
-            onClick={() => setAdding(adding === "template" ? "none" : "template")}
-            className="rounded-[9px] px-3 py-1.5 text-[12.5px] font-semibold"
-            style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-          >
-            {adding === "template" ? "Cancel" : "+ Add item"}
-          </button>
-        </div>
-        <p className="text-[12px] text-inkMuted mb-3">
-          These appear for staff every shift and reset each day.
-        </p>
-
-        {adding === "template" && (
-          <form
-            action={(fd) => run(() => createTemplate(fd), () => setAdding("none"))}
-            className="flex flex-col gap-3 mb-4 p-3 rounded-[9px]"
-            style={{ background: "var(--surface-2)" }}
-          >
-            <Field label="Task">
-              <input
-                name="title"
-                required
-                placeholder="e.g. Count the cash drawer"
-                className={inputClass}
-                style={inputStyle}
-              />
-            </Field>
-            <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
-              <Field label="Branch">
-                <select name="branch_id" className={inputClass} style={inputStyle} defaultValue="">
-                  <option value="">Both branches</option>
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Which shift">
-                <select name="shift_type" className={inputClass} style={inputStyle} defaultValue="">
-                  <option value="">Every shift</option>
-                  <option value="open">Opening only</option>
-                  <option value="mid">Mid only</option>
-                  <option value="close">Closing only</option>
-                </select>
-              </Field>
-            </div>
-            <button
-              type="submit"
-              disabled={pending}
-              className="self-start rounded-[9px] px-4 py-2 text-[13px] font-semibold disabled:opacity-60"
-              style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-            >
-              {pending ? "Adding…" : "Add to checklist"}
-            </button>
-          </form>
-        )}
-
-        {templates.length === 0 ? (
-          <p className="text-[13px] text-inkMuted">No checklist items yet.</p>
-        ) : (
-          <div className="flex flex-col">
-            {templates.map((t) => (
-              <div
-                key={t.id}
-                className="flex items-center gap-2 py-2 text-[13px] flex-wrap"
-                style={{ borderTop: "1px solid var(--line)" }}
-              >
-                <span className="flex-1 min-w-[160px]">{t.title}</span>
-                <span className="chip" style={{ background: "var(--surface-2)", color: "var(--ink-muted)" }}>
-                  {branchName(t.branch_id)}
-                </span>
-                <span className="chip" style={{ background: "var(--surface-2)", color: "var(--ink-muted)" }}>
-                  {t.shift_type ? `${t.shift_type} shift` : "every shift"}
-                </span>
-                <button
-                  onClick={() => {
-                    if (confirm(`Remove "${t.title}" from the checklist?`)) {
-                      run(() => deleteTemplate(t.id));
-                    }
-                  }}
-                  disabled={pending}
-                  className="rounded-[7px] px-2.5 py-1 text-[12px] font-semibold"
-                  style={{ border: "1px solid var(--line-strong)", color: "var(--critical)" }}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
 
       {/* ---------------- One-off tasks ---------------- */}
       <div className="card">
