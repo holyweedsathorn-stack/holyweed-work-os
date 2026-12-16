@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { checkInGuest, type BookingSource, type PaymentMethod } from "@/app/clock/hostel-actions";
 import { HOSTEL_ROOMS, findHostelRoom } from "@/lib/hostel-rooms";
 import { compressImage } from "@/lib/compress-image";
+import { requestLineShare } from "@/components/ShareToLine";
 import { DateInput } from "@/components/DateInput";
 import { fmtDate } from "@/lib/dates";
 import { addDays, bangkokToday } from "@/lib/types";
@@ -212,8 +213,11 @@ export function HostelCheckinForm({
         for (const f of compressed) formData.append("passport_photos", f);
       }
       const keyFile = formData.get("room_key_photo");
-      if (keyFile instanceof File) {
-        formData.set("room_key_photo", await compressImage(keyFile));
+      let keyForLine: File | null = null;
+      if (keyFile instanceof File && keyFile.size > 0) {
+        const small = await compressImage(keyFile);
+        formData.set("room_key_photo", small);
+        keyForLine = small instanceof File ? small : new File([small], "room-key.jpg", { type: "image/jpeg" });
       }
 
       const res = await checkInGuest(formData);
@@ -224,6 +228,13 @@ export function HostelCheckinForm({
       reset();
       setSent(true);
       setOpen(false);
+      // Report to the LINE group with the room key photo. Passport photos stay
+      // in the app only (guest ID data).
+      requestLineShare({
+        files: keyForLine ? [keyForLine] : [],
+        text: res.shareText,
+        title: "Checked in ✅ Now send it to the LINE report group.",
+      });
       router.refresh();
       onDone?.();
     });

@@ -19,6 +19,7 @@ import { MyShifts } from "@/components/MyShifts";
 import { ShiftChecklists } from "@/components/ShiftChecklists";
 import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
 import { ChatWidget } from "@/components/ChatWidget";
+import { LineShareHost } from "@/components/ShareToLine";
 import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
@@ -184,6 +185,7 @@ export default async function ClockPage({
   return (
     <div className="min-h-screen flex justify-center px-4 pt-8" style={{ background: "var(--bg)", paddingBottom: 96 }}>
       <ChatWidget currentUserName={employee?.full_name ?? me.full_name} minBottom={76} />
+      <LineShareHost />
       <div className="w-full max-w-sm flex flex-col gap-5">
         <div className="flex items-center gap-3">
           <div

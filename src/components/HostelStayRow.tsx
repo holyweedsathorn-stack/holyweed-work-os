@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { requestLineShare } from "@/components/ShareToLine";
 import { fmtTimeBKK, fmtDateBKK, initials } from "@/lib/types";
 import { compressImage } from "@/lib/compress-image";
 import {
@@ -167,6 +168,9 @@ export function HostelStayRow({
       return;
     }
     if (res.warning) alert(res.warning);
+    if (res.shareText) {
+      requestLineShare({ files: [], text: res.shareText, title: "Checked out ✅ Now send it to the LINE report group." });
+    }
     router.refresh();
     onChanged?.();
   }
