@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireEmployee } from "@/lib/guard";
 import { APPROVAL_KINDS, type ApprovalKind } from "@/lib/types";
 import { notifyManagers } from "@/lib/notify";
+import { checkSwap, shiftLabeler } from "@/lib/shift-swap";
 
 export type Result = { ok: true } | { ok: false; error: string };
 
@@ -27,7 +28,36 @@ export async function raiseRequest(formData: FormData): Promise<Result> {
   const spec = APPROVAL_KINDS.find((k) => k.id === kind);
   if (!spec) return { ok: false, error: "Pick what kind of request this is." };
 
-  const title = String(formData.get("title") || "").trim().slice(0, 200);
+  let title = String(formData.get("title") || "").trim().slice(0, 200);
+
+  // Shift swaps name real shifts from the schedule, so approving one can
+  // move them (see applyShiftSwap). The title is written from the shifts.
+  let swap: { shiftId: string; withEmployeeId: string; otherShiftId: string | null } | null = null;
+  let swapDate: string | null = null;
+  if (kind === "shift_swap") {
+    const shiftId = String(formData.get("swap_shift_id") || "");
+    const withEmployeeId = String(formData.get("swap_with_employee_id") || "");
+    const otherShiftId = String(formData.get("swap_other_shift_id") || "") || null;
+    if (!shiftId) return { ok: false, error: "Pick which of your shifts." };
+    if (!withEmployeeId) return { ok: false, error: "Pick who you're swapping with." };
+    const check = await checkSwap({
+      orgId: guard.orgId,
+      requesterId: guard.employeeId,
+      shiftId,
+      withEmployeeId,
+      otherShiftId,
+    });
+    if (!check.ok) return { ok: false, error: check.error };
+    const label = await shiftLabeler(guard.orgId);
+    title = (
+      check.other
+        ? `Swap: my ${label(check.mine)} ⇄ ${check.colleagueName}'s ${label(check.other)}`
+        : `Cover: ${check.colleagueName} takes my ${label(check.mine)}`
+    ).slice(0, 200);
+    swap = { shiftId, withEmployeeId, otherShiftId };
+    swapDate = check.mine.shift_date;
+  }
+
   if (!title) return { ok: false, error: `Please fill in "${spec.what}".` };
 
   const note = String(formData.get("note") || "").trim().slice(0, 1000) || null;
@@ -42,8 +72,8 @@ export async function raiseRequest(formData: FormData): Promise<Result> {
     amount = Math.min(Math.round(n * 100) / 100, 9_999_999);
   }
 
-  let refDate: string | null = null;
-  if (spec.date) {
+  let refDate: string | null = swapDate;
+  if (spec.date && !swapDate) {
     const raw = String(formData.get("ref_date") || "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
       return { ok: false, error: "Please pick which day." };
@@ -87,6 +117,13 @@ export async function raiseRequest(formData: FormData): Promise<Result> {
     ref_date: refDate,
     status: "pending",
     request_photo_path: photoPath,
+    ...(swap
+      ? {
+          swap_shift_id: swap.shiftId,
+          swap_with_employee_id: swap.withEmployeeId,
+          swap_other_shift_id: swap.otherShiftId,
+        }
+      : {}),
   });
 
   if (error) {

@@ -233,6 +233,11 @@ export type Approval = {
   completion_note: string | null;
   completion_photo_path: string | null;
   request_photo_path: string | null;
+  /** Shift swaps (migration 0052): the shifts it moves on the schedule. */
+  swap_shift_id?: string | null;
+  swap_with_employee_id?: string | null;
+  swap_other_shift_id?: string | null;
+  swap_applied_at?: string | null;
 };
 
 export type RefusalReason =
