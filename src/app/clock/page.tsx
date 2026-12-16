@@ -16,6 +16,8 @@ import { MaintenanceJobs } from "@/components/MaintenanceJobs";
 import { InstallPrompt } from "@/components/InstallPrompt";
 import { EnableNotifications } from "@/components/EnableNotifications";
 import { MyShifts } from "@/components/MyShifts";
+import { ShiftChecklists } from "@/components/ShiftChecklists";
+import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
 import { ChatWidget } from "@/components/ChatWidget";
 import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
@@ -60,6 +62,7 @@ export default async function ClockPage() {
   if (!me.employee_id) redirect("/dashboard");
 
   const today = bangkokToday();
+  const shiftChecklists = await getMyShiftChecklists();
 
   const { data: employee } = await supabase
     .from("employees")
@@ -246,6 +249,8 @@ export default async function ClockPage() {
             </div>
           )
         )}
+
+        {open && !("error" in shiftChecklists) && <ShiftChecklists data={shiftChecklists} />}
 
         <CollapsibleSection title="Your schedule" subtitle="Next 7 days">
           <MyShifts

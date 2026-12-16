@@ -8,9 +8,28 @@ import { logCurrencyTransaction } from "@/app/clock/currency-actions";
 // amount. Change this one number if the real cost of that trip changes.
 const TRANSPORT_FEE_THB = 100;
 
+// Safety margin taken off the live market rate before staff use it, so the
+// shop never loses on rate movement or on the real exchange-counter spread.
+// usedRate = apiRate * (1 - haircut). Add exotic codes here as needed;
+// anything not listed uses `default`.
+const RATE_HAIRCUT: { default: number } & Record<string, number> = {
+  default: 0.035,
+  BHD: 0.07,
+};
+
+// Cash is collected in whole notes only. JPY rounds up to the next 100 yen
+// (1,000-yen-note-sized steps are too coarse; 100 is the smallest practical
+// unit staff hand over), everything else to the next whole unit.
+function roundUpWhole(code: string, amount: number): number {
+  const step = code === "JPY" ? 100 : 1;
+  // - 1e-9 stops float noise (e.g. 27.000000000000004) from adding a full extra note
+  return Math.ceil(amount / step - 1e-9) * step;
+}
+
 export type ConvertibleCurrency = {
   code: string;
   label: string;
+  /** Live market rate (THB per 1 unit). The haircut is applied in the converter. */
   thbPerUnit: number;
   perHundred: boolean;
 };
@@ -38,20 +57,28 @@ export function CurrencyConverter({ currencies }: { currencies: ConvertibleCurre
 
   if (!selected) return null;
 
-  const rateDisplay = selected.perHundred ? selected.thbPerUnit * 100 : selected.thbPerUnit;
-  const decimals = selected.code === "JPY" ? 0 : selected.code === "BHD" ? 3 : 2;
-  const foreignAmount = totalThb !== null ? totalThb / selected.thbPerUnit : null;
+  // The rate staff see and convert with: market rate minus the safety haircut.
+  const haircut = RATE_HAIRCUT[selected.code] ?? RATE_HAIRCUT.default;
+  const usedRate = selected.thbPerUnit * (1 - haircut);
+  const rateDisplay = selected.perHundred ? usedRate * 100 : usedRate;
+
+  // Whole notes to collect, the THB value that actually represents, and the
+  // change owed back (whole baht, rounded down so the shop never over-gives).
+  const foreignToCollect = totalThb !== null ? roundUpWhole(selected.code, totalThb / usedRate) : null;
+  const receivedThb = foreignToCollect !== null ? foreignToCollect * usedRate : null;
+  const changeThb =
+    receivedThb !== null && totalThb !== null ? Math.max(0, Math.floor(receivedThb - totalThb + 1e-9)) : null;
 
   function logTransaction() {
-    if (foreignAmount === null || totalThb === null) return;
+    if (foreignToCollect === null || receivedThb === null) return;
     setError(null);
     start(async () => {
       const res = await logCurrencyTransaction({
         currencyCode: selected.code,
-        foreignAmount,
-        rateThbPerUnit: selected.thbPerUnit,
+        foreignAmount: foreignToCollect,
+        rateThbPerUnit: usedRate,
         feeThb: TRANSPORT_FEE_THB,
-        totalThb,
+        totalThb: receivedThb,
       });
       if (!res.ok) {
         setError(res.error);
@@ -81,7 +108,7 @@ export function CurrencyConverter({ currencies }: { currencies: ConvertibleCurre
       </select>
 
       <div className="flex items-center justify-between mb-4">
-        <span className="text-[12.5px] text-inkMuted">Today&apos;s rate</span>
+        <span className="text-[12.5px] text-inkMuted">Rate to use</span>
         <span className="text-[15px] font-bold num">
           ฿{rateDisplay.toFixed(2)}
           <span className="text-[11px] text-inkMuted font-normal">
@@ -117,7 +144,7 @@ export function CurrencyConverter({ currencies }: { currencies: ConvertibleCurre
         </div>
       )}
 
-      {totalThb !== null && foreignAmount !== null ? (
+      {totalThb !== null && foreignToCollect !== null && changeThb !== null ? (
         <div className="rounded-[9px] px-3 py-2.5" style={{ background: "var(--accent-soft)" }}>
           <div
             className="flex items-center justify-between text-[12.5px] mb-2 pb-2"
@@ -127,8 +154,14 @@ export function CurrencyConverter({ currencies }: { currencies: ConvertibleCurre
             <span className="num font-bold">฿{totalThb.toFixed(2)}</span>
           </div>
           <div className="flex items-center justify-between text-[15px] font-bold" style={{ color: "var(--accent)" }}>
-            <span>Collect in {selected.code}</span>
-            <span className="num">{foreignAmount.toFixed(decimals)}</span>
+            <span>Collect</span>
+            <span className="num">
+              {foreignToCollect.toLocaleString("en-US", { maximumFractionDigits: 0 })} {selected.code}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[13px] font-semibold mt-1.5" style={{ color: "var(--accent)" }}>
+            <span>Give change</span>
+            <span className="num">฿{changeThb.toLocaleString("en-US")}</span>
           </div>
 
           {logged ? (
@@ -152,6 +185,10 @@ export function CurrencyConverter({ currencies }: { currencies: ConvertibleCurre
           Enter the price in THB to see how much to collect in {selected.code}.
         </p>
       )}
+
+      <p className="text-[11.5px] font-semibold text-inkMuted mt-3 mb-0">
+        No coins. Reject torn, stamped or heavily worn notes.
+      </p>
     </div>
   );
 }

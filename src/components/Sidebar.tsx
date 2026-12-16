@@ -28,6 +28,7 @@ const NAV_ITEMS: NavEntry[] = [
       { href: "/schedule", label: "Schedule", icon: "calendar" },
       { href: "/hours", label: "Hours", icon: "clock" },
       { href: "/tasks", label: "Tasks", icon: "check" },
+      { href: "/checklists", label: "Shift checklists", icon: "check" },
     ],
   },
   {
