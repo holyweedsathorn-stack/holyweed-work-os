@@ -225,8 +225,8 @@ export default async function SchedulePage({
               {orderedTypes(allTypes)
                 .map((t) => `${t.label} ${shiftRangeLabel(t)}`)
                 .join("  ·  ")}
-              . A shift belongs to the day it starts, so the Open shift beginning 01:00 Tuesday
-              sits under Tuesday, and the Close shift starting 17:00 Monday is still
+              . A shift belongs to the day it starts, so the Midnight shift beginning 01:00 Tuesday
+              sits under Tuesday, and the Evening shift starting 17:00 Monday is still
               Monday&apos;s when it ends at 02:00.
             </p>
           </>

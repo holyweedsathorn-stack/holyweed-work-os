@@ -15,6 +15,13 @@ export const BKK_OFFSET = "+07:00";
 
 export type ShiftCode = "open" | "mid" | "close";
 
+/**
+ * Display names for the shift codes, for places that only have the code.
+ * Elsewhere the name comes from shift_types.label (see migration 0047).
+ * open 01:00 = Midnight, mid 09:00 = Morning, close 17:00 = Evening.
+ */
+export const SHIFT_NAME: Record<ShiftCode, string> = { open: "Midnight", mid: "Morning", close: "Evening" };
+
 export type ShiftType = {
   id: string;
   branch_id: string | null;
