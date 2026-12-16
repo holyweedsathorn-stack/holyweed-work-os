@@ -20,6 +20,8 @@ import { ShiftChecklists } from "@/components/ShiftChecklists";
 import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
 import { ChatWidget } from "@/components/ChatWidget";
 import { LineShareHost } from "@/components/ShareToLine";
+import { ExpenseForm } from "@/components/ExpenseForm";
+import { listRecentExpenses } from "@/app/clock/expense-actions";
 import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
@@ -69,7 +71,10 @@ export default async function ClockPage({
   if (!me.employee_id) redirect("/dashboard");
 
   const today = bangkokToday();
-  const shiftChecklists = await getMyShiftChecklists();
+  const [shiftChecklists, expenses] = await Promise.all([
+    getMyShiftChecklists(),
+    tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
+  ]);
 
   const { data: employee } = await supabase
     .from("employees")
@@ -313,6 +318,13 @@ export default async function ClockPage({
 
         {tab === "stock" && (
           <>
+            {"error" in expenses ? (
+              <div className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
+                Couldn&apos;t load expenses: {expenses.error}
+              </div>
+            ) : (
+              <ExpenseForm today={today} minDate={addDays(today, -7)} branchName={expenses.branchName} recent={expenses.items} />
+            )}
             <ReceivedItemForm />
             {sectionTitle("Received & low stock", "Photo history, all branches")}
             <ReceivedItemsFeed />
