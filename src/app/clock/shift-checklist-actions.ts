@@ -141,25 +141,64 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
   };
 }
 
+/** Storage folder for one checklist's photos on one shift. */
+function photoFolder(orgId: string, shift: MyShift, checklistId: string) {
+  return `${orgId}/${shift.branch_id}/${shift.shift_date}-${shift.shift_type}/${checklistId}`;
+}
+
 /**
- * Submit one checklist for the current shift: the ticked tasks plus a photo.
- * The photo is mandatory — that is what makes "completed" and "photo sent"
- * the same thing for the KPI.
+ * A one-time upload link for one task's photo. The phone uploads straight to
+ * storage with it (not through our server), so a checklist with nine photos
+ * doesn't hit the server's request-size limit.
  */
-export async function submitShiftChecklist(formData: FormData): Promise<SubmitResult> {
+export async function prepareChecklistPhoto(
+  checklistId: string,
+  itemId: string
+): Promise<{ ok: true; path: string; token: string } | { ok: false; error: string }> {
+  const guard = await requireEmployee("clock.prepareChecklistPhoto");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const current = await currentShiftFor(guard.employeeId);
+  if (!current) return { ok: false, error: "You can only add photos during your rostered shift." };
+
+  const admin = createAdminClient();
+  const { data: item } = await admin
+    .from("shift_checklist_items")
+    .select("id")
+    .eq("id", itemId)
+    .eq("checklist_id", checklistId)
+    .eq("org_id", guard.orgId)
+    .eq("active", true)
+    .maybeSingle();
+  if (!item) return { ok: false, error: "That task no longer exists — reload the page." };
+
+  const path = `${photoFolder(guard.orgId, current.shift, checklistId)}/${itemId}-${crypto.randomUUID()}.jpg`;
+  const { data, error } = await admin.storage.from(PHOTO_BUCKET).createSignedUploadUrl(path);
+  if (error || !data) return { ok: false, error: error?.message ?? "Couldn't prepare the upload." };
+  return { ok: true, path: data.path, token: data.token };
+}
+
+export type ChecklistSubmission = {
+  checklistId: string;
+  /** Task ids that were done. */
+  ticked: string[];
+  /** Task id -> storage path of its photo (from prepareChecklistPhoto). One per ticked task. */
+  photos: Record<string, string>;
+  /** Task id -> why it wasn't done. One per unticked task. */
+  reasons: Record<string, string>;
+  note: string;
+};
+
+/**
+ * Submit one checklist for the current shift: the ticked tasks, a photo for
+ * EACH ticked task (already uploaded), and a reason for each unticked one.
+ */
+export async function submitShiftChecklist(input: ChecklistSubmission): Promise<SubmitResult> {
   const guard = await requireEmployee("clock.submitShiftChecklist");
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  const checklistId = String(formData.get("checklist_id") || "");
-  const ticked = Array.from(new Set(formData.getAll("ticked").map(String)));
-  const generalNote = String(formData.get("note") || "").trim().slice(0, 500);
-
-  const photo = formData.get("photo");
-  if (!(photo instanceof File) || photo.size === 0) {
-    return { ok: false, error: "Please attach the photo — it's what proves the work was done." };
-  }
-  if (!photo.type.startsWith("image/")) return { ok: false, error: "Only photos are supported." };
-  if (photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
+  const checklistId = String(input.checklistId || "");
+  const ticked = Array.from(new Set((input.ticked ?? []).map(String)));
+  const generalNote = String(input.note || "").trim().slice(0, 500);
 
   const current = await currentShiftFor(guard.employeeId);
   if (!current) {
@@ -189,34 +228,50 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
   if (ticked.some((id) => !validIds.has(id))) {
     return { ok: false, error: "The checklist changed — reload the page and try again." };
   }
+
+  // Every ticked task needs its own photo, uploaded into this shift's folder
+  // for this checklist (so a path can't point at someone else's photo).
+  const folder = photoFolder(guard.orgId, shift, checklistId);
+  const photos: Record<string, string> = {};
+  for (const id of ticked) {
+    const path = String(input.photos?.[id] || "");
+    if (!path || !path.startsWith(`${folder}/${id}-`)) {
+      const missingCount = ticked.filter((t) => !input.photos?.[t]).length;
+      return {
+        ok: false,
+        error: `Add a photo for each ticked task (${missingCount || 1} missing).`,
+      };
+    }
+    photos[id] = path;
+  }
+  const { data: stored } = await admin.storage.from(PHOTO_BUCKET).list(folder, { limit: 1000 });
+  const storedNames = new Set((stored ?? []).map((f) => `${folder}/${f.name}`));
+  if (Object.values(photos).some((p) => !storedNames.has(p))) {
+    return { ok: false, error: "A photo didn't finish uploading — take it again and resubmit." };
+  }
+
   // Unticked tasks are allowed, but each needs its own reason, so a
   // half-done list can't be waved through silently. The reasons are stored
   // in the submission's note, one line per task, above any general note.
   const tickedSet = new Set(ticked);
   const unticked = (items ?? []).filter((i: any) => !tickedSet.has(i.id)) as { id: string; title: string }[];
-  const missing = unticked.filter((i) => !String(formData.get(`reason_${i.id}`) || "").trim());
+  const reasonOf = (id: string) => String(input.reasons?.[id] || "").trim().slice(0, 200);
+  const missing = unticked.filter((i) => !reasonOf(i.id));
   if (missing.length > 0) {
     return {
       ok: false,
       error: `Write why each unticked task wasn't done (${missing.length} still empty).`,
     };
   }
-  const reasonLines = unticked.map(
-    (i) => `• ${i.title}: ${String(formData.get(`reason_${i.id}`)).trim().slice(0, 200)}`
-  );
+  const reasonLines = unticked.map((i) => `• ${i.title}: ${reasonOf(i.id)}`);
   const note =
     [...reasonLines, generalNote ? (reasonLines.length > 0 ? `Note: ${generalNote}` : generalNote) : ""]
       .filter(Boolean)
       .join("\n") || null;
 
-  const extMatch = photo.name.match(/\.[a-zA-Z0-9]+$/);
-  const ext = (extMatch?.[0] || ".jpg").toLowerCase();
-  const photoPath = `${guard.orgId}/${shift.branch_id}/${shift.shift_date}-${shift.shift_type}/${crypto.randomUUID()}${ext}`;
-  const { error: uploadError } = await admin.storage
-    .from(PHOTO_BUCKET)
-    .upload(photoPath, photo, { contentType: photo.type || "image/jpeg" });
-  if (uploadError) return { ok: false, error: uploadError.message };
-
+  // photo_path keeps the first task's photo (older screens read it);
+  // item_photos has one per ticked task.
+  const ordered = (items ?? []).map((i: any) => i.id as string).filter((id) => photos[id]);
   const onTime = Date.now() <= current.endsAt.getTime() + ON_TIME_GRACE_MINUTES * 60000;
   const { error } = await admin.from("shift_checklist_submissions").insert({
     org_id: guard.orgId,
@@ -228,14 +283,15 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
     submitted_by_name: guard.fullName,
     ticked_item_ids: ticked,
     total_items: validIds.size,
-    photo_path: photoPath,
+    photo_path: photos[ordered[0]],
+    item_photos: photos,
     note,
     on_time: onTime,
   });
 
   if (error) {
-    await admin.storage.from(PHOTO_BUCKET).remove([photoPath]);
     if (error.code === "23505") {
+      await admin.storage.from(PHOTO_BUCKET).remove(Object.values(photos));
       return { ok: false, error: "Someone on your shift already submitted this checklist." };
     }
     return { ok: false, error: error.message };
@@ -249,7 +305,7 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
     shiftCode: shift.shift_type,
     shiftLabel: current.label,
     submittedBy: guard.fullName,
-    tickedIds: new Set(ticked),
+    tickedIds: tickedSet,
     totalItems: validIds.size,
     onTime,
     note,
@@ -267,7 +323,7 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
  */
 export async function getChecklistShare(
   checklistId: string
-): Promise<{ ok: true; shareText: string; photoUrl: string | null } | { ok: false; error: string }> {
+): Promise<{ ok: true; shareText: string; photoUrls: string[] } | { ok: false; error: string }> {
   const guard = await requireEmployee("clock.getChecklistShare");
   if (!guard.ok) return { ok: false, error: guard.error };
   const current = await currentShiftFor(guard.employeeId);
@@ -277,7 +333,7 @@ export async function getChecklistShare(
   const admin = createAdminClient();
   const { data: sub } = await admin
     .from("shift_checklist_submissions")
-    .select("submitted_by_name, ticked_item_ids, total_items, on_time, note, photo_path")
+    .select("submitted_by_name, ticked_item_ids, total_items, on_time, note, photo_path, item_photos")
     .eq("org_id", guard.orgId)
     .eq("branch_id", shift.branch_id)
     .eq("checklist_id", checklistId)
@@ -300,9 +356,19 @@ export async function getChecklistShare(
       onTime: sub.on_time as boolean,
       note: (sub.note as string) ?? null,
     }),
-    admin.storage.from(PHOTO_BUCKET).createSignedUrl(sub.photo_path as string, 10 * 60),
+    admin.storage.from(PHOTO_BUCKET).createSignedUrls(submissionPhotoPaths(sub), 10 * 60),
   ]);
-  return { ok: true, shareText, photoUrl: signed?.signedUrl ?? null };
+  return {
+    ok: true,
+    shareText,
+    photoUrls: (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u),
+  };
+}
+
+/** All photo paths of a submission: one per task, or the single photo of older submissions. */
+function submissionPhotoPaths(sub: { photo_path?: string | null; item_photos?: Record<string, string> | null }): string[] {
+  const perTask = Object.values(sub.item_photos ?? {}).filter(Boolean);
+  return perTask.length > 0 ? perTask : sub.photo_path ? [sub.photo_path] : [];
 }
 
 /**

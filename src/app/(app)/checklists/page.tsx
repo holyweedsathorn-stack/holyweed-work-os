@@ -135,11 +135,16 @@ export default async function ChecklistsPage({
               ) : (
                 <div className="flex flex-col">
                   {data.recent.map((r) => (
-                    <div key={r.id} className="flex items-center gap-3 py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
-                      {r.photoUrl ? (
-                        <a href={r.photoUrl} target="_blank" rel="noreferrer" className="flex-none">
+                    <div key={r.id} className="flex items-start gap-3 py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
+                      {r.photoUrls.length > 0 ? (
+                        <a href={r.photoUrls[0]} target="_blank" rel="noreferrer" className="flex-none relative">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={r.photoUrl} alt="" className="w-14 h-14 rounded-[9px] object-cover" />
+                          <img src={r.photoUrls[0]} alt="" className="w-14 h-14 rounded-[9px] object-cover" />
+                          {r.photoUrls.length > 1 && (
+                            <span className="absolute bottom-0.5 right-0.5 rounded-[6px] px-1 text-[10px] font-bold text-white" style={{ background: "rgba(0,0,0,0.6)" }}>
+                              {r.photoUrls.length}
+                            </span>
+                          )}
                         </a>
                       ) : (
                         <div className="w-14 h-14 rounded-[9px] flex-none flex items-center justify-center text-[10px] text-inkMuted text-center leading-tight" style={{ background: "var(--line)" }}>
@@ -151,7 +156,17 @@ export default async function ChecklistsPage({
                         <div className="text-[12px] text-inkMuted">
                           {r.branchName} · {SHIFT_NAME[r.shiftCode]} {r.shiftDate} · {r.byName}
                         </div>
-                        {r.note && <div className="text-[12px] text-inkSecondary truncate">“{r.note}”</div>}
+                        {r.note && <div className="text-[12px] text-inkSecondary whitespace-pre-line">{r.note}</div>}
+                        {r.photoUrls.length > 1 && (
+                          <div className="flex gap-1.5 mt-1.5 flex-wrap">
+                            {r.photoUrls.slice(1).map((u) => (
+                              <a key={u} href={u} target="_blank" rel="noreferrer">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={u} alt="" className="w-9 h-9 rounded-[6px] object-cover" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div className="text-right flex-none">
                         <div className="text-[12.5px] num font-semibold">{r.ticked}/{r.total}</div>
