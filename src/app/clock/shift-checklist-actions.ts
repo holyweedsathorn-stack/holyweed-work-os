@@ -14,6 +14,8 @@ import {
 import { ON_TIME_GRACE_MINUTES } from "@/lib/checklist-kpi";
 
 export type Result = { ok: true } | { ok: false; error: string };
+/** On success, the report text staff share to the LINE group with the photo. */
+export type SubmitResult = { ok: true; shareText: string } | { ok: false; error: string };
 
 const PHOTO_BUCKET = "checklist-photos";
 /** A shift that ended this recently can still be submitted (it just won't count as on time). */
@@ -144,7 +146,7 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
  * The photo is mandatory — that is what makes "completed" and "photo sent"
  * the same thing for the KPI.
  */
-export async function submitShiftChecklist(formData: FormData): Promise<Result> {
+export async function submitShiftChecklist(formData: FormData): Promise<SubmitResult> {
   const guard = await requireEmployee("clock.submitShiftChecklist");
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -219,7 +221,80 @@ export async function submitShiftChecklist(formData: FormData): Promise<Result> 
     return { ok: false, error: error.message };
   }
 
+  const shareText = await buildShareText({
+    orgId: guard.orgId,
+    checklistId,
+    branchId: shift.branch_id,
+    shiftDate: shift.shift_date,
+    shiftCode: shift.shift_type,
+    shiftLabel: current.label,
+    submittedBy: guard.fullName,
+    tickedIds: new Set(ticked),
+    totalItems: validIds.size,
+    onTime,
+    note,
+  });
+
   revalidatePath("/clock");
   revalidatePath("/checklists");
-  return { ok: true };
+  return { ok: true, shareText };
+}
+
+/**
+ * The report staff post to the LINE group with the photo, from their own
+ * LINE: checklist, branch, shift, everyone rostered on it, tasks not done.
+ */
+async function buildShareText(p: {
+  orgId: string;
+  checklistId: string;
+  branchId: string;
+  shiftDate: string;
+  shiftCode: ShiftCode;
+  shiftLabel: string;
+  submittedBy: string;
+  tickedIds: Set<string>;
+  totalItems: number;
+  onTime: boolean;
+  note: string | null;
+}): Promise<string> {
+  const admin = createAdminClient();
+  const [{ data: list }, { data: items }, { data: branch }, { data: rostered }] = await Promise.all([
+    admin.from("shift_checklists").select("title").eq("id", p.checklistId).maybeSingle(),
+    admin
+      .from("shift_checklist_items")
+      .select("id, title")
+      .eq("checklist_id", p.checklistId)
+      .eq("active", true)
+      .order("sort_order"),
+    admin.from("branches").select("name").eq("id", p.branchId).maybeSingle(),
+    admin
+      .from("shifts")
+      .select("employee:employees(full_name)")
+      .eq("org_id", p.orgId)
+      .eq("branch_id", p.branchId)
+      .eq("shift_date", p.shiftDate)
+      .eq("shift_type", p.shiftCode),
+  ]);
+
+  const names = Array.from(
+    new Set((rostered ?? []).map((r: any) => (r.employee?.full_name as string) ?? "").filter(Boolean))
+  );
+  const notDone = (items ?? []).filter((i: any) => !p.tickedIds.has(i.id)).map((i: any) => i.title as string);
+  const date = new Date(`${p.shiftDate}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+
+  const lines = [
+    `${notDone.length === 0 ? "✅" : "⚠️"} ${list?.title ?? "Shift checklist"}`,
+    `${branch?.name ?? ""} · ${p.shiftLabel} · ${date}`,
+    `On shift: ${names.length > 0 ? names.join(", ") : "—"}`,
+    `Submitted by ${p.submittedBy} · ${p.onTime ? "on time" : "LATE"}`,
+    `Tasks: ${p.tickedIds.size}/${p.totalItems}`,
+  ];
+  if (notDone.length > 0) lines.push(`Not done: ${notDone.join(", ")}`);
+  if (p.note) lines.push(`Note: ${p.note}`);
+
+  return lines.join("\n");
 }

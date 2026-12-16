@@ -138,7 +138,9 @@ export default async function ChecklistsPage({
                           <img src={r.photoUrl} alt="" className="w-14 h-14 rounded-[9px] object-cover" />
                         </a>
                       ) : (
-                        <div className="w-14 h-14 rounded-[9px] flex-none" style={{ background: "var(--line)" }} />
+                        <div className="w-14 h-14 rounded-[9px] flex-none flex items-center justify-center text-[10px] text-inkMuted text-center leading-tight" style={{ background: "var(--line)" }}>
+                          Photo in LINE
+                        </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="text-[13px] font-semibold truncate">{r.checklistTitle}</div>

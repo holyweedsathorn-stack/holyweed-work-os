@@ -46,7 +46,13 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // Set right after a successful submit: the photo and report to share to LINE.
+  const [toShare, setToShare] = useState<{ file: File; text: string } | null>(null);
   const sub = checklist.submission;
+
+  if (toShare) {
+    return <ShareToLine file={toShare.file} text={toShare.text} onDone={() => { setToShare(null); router.refresh(); }} />;
+  }
 
   if (sub) {
     return (
@@ -66,12 +72,22 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
     setError(null);
     const fd = new FormData(e.currentTarget);
     start(async () => {
+      const photo = fd.get("photo");
+      let shareFile: File | null = photo instanceof File && photo.size > 0 ? photo : null;
+      if (shareFile) {
+        const small = await shrinkPhoto(shareFile);
+        if (small) {
+          shareFile = new File([small], "checklist.jpg", { type: "image/jpeg" });
+          fd.set("photo", shareFile);
+        }
+      }
       const res = await submitShiftChecklist(fd);
       if (!res.ok) {
         setError(res.error);
         return;
       }
-      router.refresh();
+      if (shareFile) setToShare({ file: shareFile, text: res.shareText });
+      else router.refresh();
     });
   }
 
@@ -126,5 +142,108 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         {pending ? "Submitting…" : "Submit checklist"}
       </button>
     </form>
+  );
+}
+
+/**
+ * Resize a phone photo to at most 1600px on its long side as a JPEG (~200-400
+ * KB instead of 3-5 MB) before upload: faster on mobile data, cheaper to
+ * store, and small enough for LINE's image preview (1 MB max). Returns null
+ * if the browser can't decode it, in which case the original is sent.
+ */
+async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.8): Promise<Blob | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const w = Math.round(bitmap.width * scale);
+    const h = Math.round(bitmap.height * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    bitmap.close();
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * After submitting: post the photo and report to the LINE group from the
+ * staff member's own LINE. Apps can't post as a personal LINE account, so
+ * this opens the phone's share sheet with both ready — pick LINE, pick the
+ * group, send. The report text is also copied, because some phones only
+ * pass the photo through to LINE; then it's a long-press → Paste.
+ */
+function ShareToLine({ file, text, onDone }: { file: File; text: string; onDone: () => void }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const canShareFile =
+    typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files: [file] });
+
+  async function copyText() {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function share() {
+    setStatus(null);
+    const copied = await copyText();
+    try {
+      await navigator.share({ files: [file], text });
+      setStatus(copied ? "Shared. If the report text didn't come through, paste it in the chat." : "Shared.");
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") setStatus("Couldn't open sharing — save the photo and post it in LINE yourself.");
+    }
+  }
+
+  async function lineTextOnly() {
+    await copyText();
+    window.location.href = `https://line.me/R/share?text=${encodeURIComponent(text)}`;
+  }
+
+  return (
+    <div className="card flex flex-col gap-3 text-[13px]">
+      <div className="font-semibold" style={{ color: "var(--accent)" }}>
+        Submitted ✅ Now send it to the LINE report group.
+      </div>
+      <pre className="whitespace-pre-wrap text-[12px] rounded-[9px] p-2.5 m-0" style={{ background: "var(--surface-2)", fontFamily: "inherit" }}>
+        {text}
+      </pre>
+      {canShareFile ? (
+        <button
+          type="button"
+          onClick={share}
+          className="w-full rounded-[10px] text-[13.5px] font-bold text-white"
+          style={{ background: "#06C755", minHeight: 46 }}
+        >
+          Share photo + report to LINE
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={lineTextOnly}
+          className="w-full rounded-[10px] text-[13.5px] font-bold text-white"
+          style={{ background: "#06C755", minHeight: 46 }}
+        >
+          Open LINE with the report (then attach the photo)
+        </button>
+      )}
+      <p className="text-[11.5px] text-inkMuted m-0">Choose LINE, then your report group, then Send.</p>
+      {status && <p className="text-[12px] text-inkSecondary m-0">{status}</p>}
+      <button
+        type="button"
+        onClick={onDone}
+        className="w-full rounded-[10px] text-[13px] font-semibold border"
+        style={{ borderColor: "var(--line-strong)", minHeight: 42 }}
+      >
+        Done
+      </button>
+    </div>
   );
 }
