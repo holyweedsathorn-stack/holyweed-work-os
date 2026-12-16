@@ -2,13 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  toggleChecklistItem,
-  updateMyProjectStatus,
-} from "@/app/clock/task-actions";
+import { updateMyProjectStatus } from "@/app/clock/task-actions";
 import { OneOffTaskRow } from "./OneOffTaskRow";
 
-export type ChecklistItem = { id: string; title: string; done: boolean; doneBy?: string | null };
 export type OneOffTask = {
   id: string;
   title: string;
@@ -31,37 +27,10 @@ const STATUS_LABEL: Record<MyProject["status"], string> = {
   done: "Done",
 };
 
-function Check({ done }: { done: boolean }) {
-  return (
-    <span
-      className="w-[22px] h-[22px] rounded-[7px] flex items-center justify-center flex-none"
-      style={{
-        border: `1.5px solid ${done ? "var(--accent)" : "var(--line-strong)"}`,
-        background: done ? "var(--accent)" : "transparent",
-      }}
-    >
-      {done && (
-        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5">
-          <path
-            d="M5 12.5l4.5 4.5L19 7"
-            fill="none"
-            stroke="var(--accent-ink)"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
-    </span>
-  );
-}
-
 export function StaffTasks({
-  checklist,
   tasks,
   projects,
 }: {
-  checklist: ChecklistItem[];
   tasks: OneOffTask[];
   projects: MyProject[];
 }) {
@@ -78,12 +47,10 @@ export function StaffTasks({
     });
   }
 
-  const remaining = checklist.filter((c) => !c.done).length;
   const openTasks = tasks.filter((t) => !t.done);
   const doneTasks = tasks.filter((t) => t.done);
 
-  const nothingAtAll =
-    checklist.length === 0 && tasks.length === 0 && projects.length === 0;
+  const nothingAtAll = tasks.length === 0 && projects.length === 0;
 
   if (nothingAtAll) {
     return (
@@ -104,46 +71,6 @@ export function StaffTasks({
         >
           {error}
         </p>
-      )}
-
-      {checklist.length > 0 && (
-        <div className="card">
-          <div className="flex items-baseline justify-between mb-3">
-            <h2 className="font-display text-[15px] font-semibold">Today&apos;s checklist</h2>
-            <span className="text-[12px] text-inkMuted">
-              {remaining === 0 ? "All done" : `${remaining} left`}
-            </span>
-          </div>
-          <div className="flex flex-col">
-            {checklist.map((item) => (
-              <button
-                key={item.id}
-                disabled={pending}
-                onClick={() => run(() => toggleChecklistItem(item.id, !item.done))}
-                className="flex items-start gap-3 py-3 text-left disabled:opacity-60"
-                style={{ borderTop: "1px solid var(--line)" }}
-              >
-                <Check done={item.done} />
-                <span className="flex-1">
-                  <span
-                    className="block text-[13.5px]"
-                    style={{
-                      color: item.done ? "var(--ink-muted)" : "var(--ink)",
-                      textDecoration: item.done ? "line-through" : "none",
-                    }}
-                  >
-                    {item.title}
-                  </span>
-                  {item.done && item.doneBy && (
-                    <span className="block text-[11.5px] text-inkMuted mt-0.5">
-                      Done by {item.doneBy}
-                    </span>
-                  )}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
       )}
 
       {(openTasks.length > 0 || doneTasks.length > 0) && (
