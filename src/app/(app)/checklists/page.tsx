@@ -4,6 +4,7 @@ import { initials } from "@/lib/types";
 import { fmtDateTime } from "@/lib/dates";
 import { INCENTIVE_TIERS, incentiveTier, KPI_WEIGHTS } from "@/lib/checklist-kpi";
 import { loadChecklistBoard } from "./actions";
+import { ChecklistResetButton } from "@/components/ChecklistResetButton";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +56,10 @@ export default async function ChecklistsPage({
         ) : (
           <>
             <div className="card mb-4">
-              <h3 className="font-display text-[15px] font-semibold mb-3">Today</h3>
+              <div className="flex items-baseline justify-between gap-3 mb-3">
+                <h3 className="font-display text-[15px] font-semibold m-0">Today</h3>
+                <ChecklistResetButton />
+              </div>
               {data.today.every((b) => b.shifts.length === 0) ? (
                 <p className="text-[13px] text-inkMuted m-0">No one is rostered today.</p>
               ) : (
@@ -154,6 +158,7 @@ export default async function ChecklistsPage({
                         <div className="text-[11px]" style={{ color: r.onTime ? "var(--accent)" : "var(--critical)" }}>
                           {r.onTime ? "On time" : "Late"} · {fmtDateTime(r.submittedAt)}
                         </div>
+                        <ChecklistResetButton submissionId={r.id} />
                       </div>
                     </div>
                   ))}

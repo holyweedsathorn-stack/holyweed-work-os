@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { submitShiftChecklist, type MyShiftChecklists, type ShiftChecklistView } from "@/app/clock/shift-checklist-actions";
+import { getChecklistShare, submitShiftChecklist, type MyShiftChecklists, type ShiftChecklistView } from "@/app/clock/shift-checklist-actions";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { fmtTimeBKK } from "@/lib/types";
 
@@ -47,7 +47,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   // Set right after a successful submit: the photo and report to share to LINE.
-  const [toShare, setToShare] = useState<{ file: File; text: string } | null>(null);
+  const [toShare, setToShare] = useState<{ file: File | null; text: string } | null>(null);
   const sub = checklist.submission;
 
   if (toShare) {
@@ -55,14 +55,51 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   }
 
   if (sub) {
+    function shareAgain() {
+      setError(null);
+      start(async () => {
+        const res = await getChecklistShare(checklist.id);
+        if (!res.ok) {
+          setError(res.error);
+          return;
+        }
+        let file: File | null = null;
+        if (res.photoUrl) {
+          try {
+            const blob = await (await fetch(res.photoUrl)).blob();
+            file = new File([blob], "checklist.jpg", { type: blob.type || "image/jpeg" });
+          } catch {
+            file = null;
+          }
+        }
+        setToShare({ file, text: res.shareText });
+      });
+    }
+
     return (
-      <div className="card text-[13px]">
-        <div className="font-semibold" style={{ color: "var(--accent)" }}>
-          Submitted with photo — {sub.ticked} of {sub.total} tasks ticked
+      <div className="card text-[13px] flex flex-col gap-2.5">
+        <div>
+          <div className="font-semibold" style={{ color: "var(--accent)" }}>
+            Submitted with photo — {sub.ticked} of {sub.total} tasks ticked
+          </div>
+          <div className="text-inkMuted text-[12px] mt-1">
+            By {sub.byName} at {fmtTimeBKK(sub.at)}. One submission covers the whole shift.
+          </div>
         </div>
-        <div className="text-inkMuted text-[12px] mt-1">
-          By {sub.byName} at {fmtTimeBKK(sub.at)}. One submission covers the whole shift.
-        </div>
+        {error && (
+          <div className="rounded-[9px] px-3 py-2 text-[12.5px] font-medium" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
+            {error}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={shareAgain}
+          disabled={pending}
+          className="w-full rounded-[10px] text-[13px] font-semibold disabled:opacity-60"
+          style={{ border: "1px solid #06C755", color: "#06C755", minHeight: 42 }}
+        >
+          {pending ? "Getting the photo…" : "Share to LINE"}
+        </button>
       </div>
     );
   }
@@ -71,6 +108,12 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
     e.preventDefault();
     setError(null);
     const fd = new FormData(e.currentTarget);
+    const totalTasks = checklist.sections.reduce((n, sec) => n + sec.items.length, 0);
+    const unticked = totalTasks - fd.getAll("ticked").length;
+    if (fd.getAll("ticked").length > 0 && unticked > 0 && !String(fd.get("note") || "").trim()) {
+      setError(`${unticked} task${unticked === 1 ? " isn't" : "s aren't"} ticked — write a note saying why before you submit.`);
+      return;
+    }
     start(async () => {
       const photo = fd.get("photo");
       let shareFile: File | null = photo instanceof File && photo.size > 0 ? photo : null;
@@ -117,7 +160,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       </label>
 
       <label className="text-[12px] font-semibold text-inkSecondary block">
-        Notes (optional)
+        Notes (required if any task isn't ticked)
         <input
           name="note"
           maxLength={500}
@@ -177,10 +220,10 @@ async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.8): Promise<B
  * group, send. The report text is also copied, because some phones only
  * pass the photo through to LINE; then it's a long-press → Paste.
  */
-function ShareToLine({ file, text, onDone }: { file: File; text: string; onDone: () => void }) {
+function ShareToLine({ file, text, onDone }: { file: File | null; text: string; onDone: () => void }) {
   const [status, setStatus] = useState<string | null>(null);
   const canShareFile =
-    typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files: [file] });
+    !!file && typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files: [file] });
 
   async function copyText() {
     try {
@@ -195,7 +238,7 @@ function ShareToLine({ file, text, onDone }: { file: File; text: string; onDone:
     setStatus(null);
     const copied = await copyText();
     try {
-      await navigator.share({ files: [file], text });
+      await navigator.share({ files: [file!], text });
       setStatus(copied ? "Shared. If the report text didn't come through, paste it in the chat." : "Shared.");
     } catch (e) {
       if ((e as Error)?.name !== "AbortError") setStatus("Couldn't open sharing — save the photo and post it in LINE yourself.");
