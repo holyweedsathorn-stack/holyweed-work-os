@@ -27,9 +27,17 @@ export type ChecklistBoard =
       kpi: KpiRow[];
       recent: RecentSubmission[];
       /** Per branch, today's anchor date, which checklists are in per shift. */
-      today: { branchName: string; date: string; shifts: { code: ShiftCode; done: string[]; missing: string[] }[] }[];
+      today: TodayBoard;
     }
   | { error: string };
+
+export type TodayBoard = {
+  branchId: string;
+  branchName: string;
+  branchSlug: string;
+  date: string;
+  shifts: { code: ShiftCode; done: string[]; missing: string[] }[];
+}[];
 
 function bangkokToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
@@ -64,7 +72,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
         .lt("shift_anchor_date", end)
         .order("submitted_at", { ascending: false }),
       admin.from("shift_types").select("*").eq("org_id", guard.orgId),
-      admin.from("branches").select("id, name").eq("org_id", guard.orgId),
+      admin.from("branches").select("id, name, slug").eq("org_id", guard.orgId),
       admin.from("employees").select("id, full_name, branch_id").eq("org_id", guard.orgId),
     ]);
 
@@ -118,24 +126,42 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
     })
   );
 
-  // Today's board: only shifts someone is actually rostered on.
-  const todayShifts = (shiftRows ?? []).filter((s: any) => s.shift_date === today);
-  const board: Extract<ChecklistBoard, { kpi: unknown }>["today"] = [];
-  for (const b of branches ?? []) {
-    const codes = Array.from(
-      new Set(todayShifts.filter((s: any) => s.branch_id === b.id).map((s: any) => s.shift_type as ShiftCode))
-    );
-    const order: ShiftCode[] = ["open", "mid", "close"];
-    board.push({
-      branchName: b.name as string,
+  const board = buildTodayBoard({
+    today,
+    shiftRows: (shiftRows ?? []) as { branch_id: string; shift_date: string; shift_type: ShiftCode }[],
+    subRows: (subRows ?? []) as { branch_id: string; checklist_id: string; shift_anchor_date: string; shift_code: string }[],
+    branches: (branches ?? []) as { id: string; name: string; slug: string }[],
+    checklists,
+  });
+
+  return { kpi, recent, today: board };
+}
+
+/** Today's per-branch, per-shift checklist status. Only shifts someone is rostered on appear. */
+function buildTodayBoard(input: {
+  today: string;
+  shiftRows: { branch_id: string; shift_date: string; shift_type: ShiftCode }[];
+  subRows: { branch_id: string; checklist_id: string; shift_anchor_date: string; shift_code: string }[];
+  branches: { id: string; name: string; slug: string }[];
+  checklists: { id: string; title: string }[];
+}): TodayBoard {
+  const { today, shiftRows, subRows, branches, checklists } = input;
+  const order: ShiftCode[] = ["open", "mid", "close"];
+  const todayShifts = shiftRows.filter((s) => s.shift_date === today);
+  return branches.map((b) => {
+    const codes = new Set(todayShifts.filter((s) => s.branch_id === b.id).map((s) => s.shift_type));
+    return {
+      branchId: b.id,
+      branchName: b.name,
+      branchSlug: b.slug,
       date: today,
       shifts: order
-        .filter((c) => codes.includes(c))
+        .filter((c) => codes.has(c))
         .map((code) => {
           const doneIds = new Set(
-            (subRows ?? [])
-              .filter((s: any) => s.branch_id === b.id && s.shift_anchor_date === today && s.shift_code === code)
-              .map((s: any) => s.checklist_id as string)
+            subRows
+              .filter((s) => s.branch_id === b.id && s.shift_anchor_date === today && s.shift_code === code)
+              .map((s) => s.checklist_id)
           );
           return {
             code,
@@ -143,8 +169,37 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
             missing: checklists.filter((c) => !doneIds.has(c.id)).map((c) => c.title),
           };
         }),
-    });
-  }
+    };
+  });
+}
 
-  return { kpi, recent, today: board };
+/** Just today's board, for the Tasks page. Managers only. */
+export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checklistCount: number } | { error: string }> {
+  const guard = await requireManager("checklists.today");
+  if (!guard.ok) return { error: guard.error };
+
+  const admin = createAdminClient();
+  const today = bangkokToday();
+  const [{ data: lists }, { data: shiftRows }, { data: subRows }, { data: branches }] = await Promise.all([
+    admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
+    admin.from("shifts").select("branch_id, shift_date, shift_type").eq("org_id", guard.orgId).eq("shift_date", today),
+    admin
+      .from("shift_checklist_submissions")
+      .select("branch_id, checklist_id, shift_anchor_date, shift_code")
+      .eq("org_id", guard.orgId)
+      .eq("shift_anchor_date", today),
+    admin.from("branches").select("id, name, slug").eq("org_id", guard.orgId),
+  ]);
+
+  const checklists = (lists ?? []) as { id: string; title: string }[];
+  return {
+    checklistCount: checklists.length,
+    today: buildTodayBoard({
+      today,
+      shiftRows: (shiftRows ?? []) as any,
+      subRows: (subRows ?? []) as any,
+      branches: (branches ?? []) as any,
+      checklists,
+    }),
+  };
 }
