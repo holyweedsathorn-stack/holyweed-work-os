@@ -217,15 +217,33 @@ export default async function ClockPage({
                 }
               />
             ) : (
-              (tasks.length > 0 || projects.length > 0) && (
+              (tasks.length > 0 ||
+                projects.length > 0 ||
+                (!("error" in shiftChecklists) && shiftChecklists.checklists.length > 0)) && (
                 <div className="card">
                   <p className="text-[13px] text-inkMuted">
-                    Clock in to see your tasks for the shift.
+                    Clock in to see your tasks and shift checklists.
                   </p>
                 </div>
               )
             )}
 
+            {open && "error" in shiftChecklists && (
+              <div
+                className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium"
+                style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
+              >
+                Couldn&apos;t load the shift checklists: {shiftChecklists.error}
+              </div>
+            )}
+            {open && !("error" in shiftChecklists) && !shiftChecklists.shift && (
+              <div className="card">
+                <p className="text-[13px] text-inkMuted m-0">
+                  No shift checklists — you&apos;re not on the roster for a shift right now. Checklists follow
+                  the Schedule: ask a manager to add you to this shift, then they appear here.
+                </p>
+              </div>
+            )}
             {open && !("error" in shiftChecklists) && <ShiftChecklists data={shiftChecklists} />}
           </>
         )}

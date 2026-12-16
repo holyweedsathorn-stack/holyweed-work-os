@@ -92,7 +92,7 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
 
   const admin = createAdminClient();
   const { shift } = current;
-  const [{ data: lists }, { data: items }, { data: subs }] = await Promise.all([
+  const [{ data: lists, error: listsError }, { data: items, error: itemsError }, { data: subs }] = await Promise.all([
     admin
       .from("shift_checklists")
       .select("id, title, sort_order")
@@ -113,6 +113,10 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
       .eq("shift_anchor_date", shift.shift_date)
       .eq("shift_code", shift.shift_type),
   ]);
+
+  // Don't silently show nothing if the query fails (e.g. a missing migration).
+  const loadError = listsError ?? itemsError;
+  if (loadError) return { error: loadError.message };
 
   const subBy = new Map((subs ?? []).map((s: any) => [s.checklist_id as string, s]));
 
