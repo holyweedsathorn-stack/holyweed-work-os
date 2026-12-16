@@ -3,13 +3,13 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireManager } from "@/lib/guard";
 import { Topbar } from "@/components/Topbar";
 import Link from "next/link";
+import { SHIFT_NAME } from "@/lib/shifts";
 import { TaskManager } from "@/components/TaskManager";
 import type { Branch, Employee } from "@/lib/types";
 import { loadTodayChecklists } from "@/app/(app)/checklists/actions";
 
 export const dynamic = "force-dynamic";
 
-const SHIFT_LABEL = { open: "Open", mid: "Mid", close: "Close" } as const;
 
 export default async function TasksPage({
   searchParams,
@@ -116,7 +116,7 @@ export default async function TasksPage({
                     <div className="text-[12px] font-bold text-inkMuted mb-1.5">{b.branchName.toUpperCase()}</div>
                     {b.shifts.map((s) => (
                       <div key={s.code} className="text-[13px] py-1.5" style={{ borderTop: "1px solid var(--line)" }}>
-                        <span className="font-semibold">{SHIFT_LABEL[s.code]}</span>
+                        <span className="font-semibold">{SHIFT_NAME[s.code]}</span>
                         <span className="text-inkMuted">
                           {" "}
                           — {s.done.length} of {s.done.length + s.missing.length} in

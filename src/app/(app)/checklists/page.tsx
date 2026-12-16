@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SHIFT_NAME } from "@/lib/shifts";
 import { Topbar } from "@/components/Topbar";
 import { initials } from "@/lib/types";
 import { fmtDateTime } from "@/lib/dates";
@@ -20,7 +21,6 @@ function monthLabel(month: string): string {
   const [y, m] = month.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 }
-const SHIFT_LABEL = { open: "Open", mid: "Mid", close: "Close" } as const;
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export default async function ChecklistsPage({
@@ -69,7 +69,7 @@ export default async function ChecklistsPage({
                       <div className="text-[12px] font-bold text-inkMuted mb-1.5">{b.branchName.toUpperCase()}</div>
                       {b.shifts.map((s) => (
                         <div key={s.code} className="text-[13px] py-1.5" style={{ borderTop: "1px solid var(--line)" }}>
-                          <span className="font-semibold">{SHIFT_LABEL[s.code]}</span>
+                          <span className="font-semibold">{SHIFT_NAME[s.code]}</span>
                           <span className="text-inkMuted"> — {s.done.length} of {s.done.length + s.missing.length} in</span>
                           {s.missing.length > 0 && (
                             <div className="text-[12px]" style={{ color: "var(--critical)" }}>
@@ -149,7 +149,7 @@ export default async function ChecklistsPage({
                       <div className="min-w-0 flex-1">
                         <div className="text-[13px] font-semibold truncate">{r.checklistTitle}</div>
                         <div className="text-[12px] text-inkMuted">
-                          {r.branchName} · {SHIFT_LABEL[r.shiftCode]} {r.shiftDate} · {r.byName}
+                          {r.branchName} · {SHIFT_NAME[r.shiftCode]} {r.shiftDate} · {r.byName}
                         </div>
                         {r.note && <div className="text-[12px] text-inkSecondary truncate">“{r.note}”</div>}
                       </div>
