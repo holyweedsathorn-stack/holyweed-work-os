@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { ClockButton } from "@/components/ClockButton";
-import { StaffTasks, type ChecklistItem, type OneOffTask, type MyProject } from "@/components/StaffTasks";
+import { StaffTasks, type OneOffTask, type MyProject } from "@/components/StaffTasks";
 import { RequestForm } from "@/components/RequestForm";
 import { ReceivedItemForm } from "@/components/ReceivedItemForm";
 import { ReceivedItemsFeed } from "@/components/ReceivedItemsFeed";
@@ -19,7 +19,7 @@ import { MyShifts } from "@/components/MyShifts";
 import { ShiftChecklists } from "@/components/ShiftChecklists";
 import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
 import { ChatWidget } from "@/components/ChatWidget";
-import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
+import { type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
   entryDurationMs,
@@ -72,8 +72,6 @@ export default async function ClockPage() {
 
   const [
     { data: entries },
-    { data: templates },
-    { data: completions },
     { data: tasksRaw },
     { data: projectsRaw },
     { data: myShiftRows },
@@ -88,16 +86,6 @@ export default async function ClockPage() {
       .order("clock_in", { ascending: false })
       .limit(10)
       .returns<TimeEntry[]>(),
-    supabase
-      .from("task_templates")
-      .select("*")
-      .eq("active", true)
-      .order("sort_order", { ascending: true }),
-    supabase
-      .from("task_completions")
-      .select("template_id, employee_id, shift_anchor_date, shift_code")
-      .gte("shift_anchor_date", addDays(today, -1))
-      .lte("shift_anchor_date", today),
     supabase
       .from("tasks")
       .select("*")
@@ -136,38 +124,12 @@ export default async function ClockPage() {
   const branch = (employee as any)?.branch;
   const myBranchId = (employee as any)?.branch_id;
 
-  // Checklist: items for this branch (or both branches), matching today's
-  // shift type if they're scheduled for one.
   const myShifts = (myShiftRows ?? []) as {
     shift_date: string;
     shift_type: ShiftCode;
     branch_id: string;
   }[];
   const shiftTypes = (shiftTypeRows ?? []) as ShiftType[];
-
-  // Which shift is running RIGHT NOW, which is not the same question as
-  // "which shift is dated today" once shifts cross midnight.
-  const live = activeShift(myShifts, shiftTypes);
-  const shiftType = live?.shift_type ?? null;
-  const anchorDate = live?.shift_date ?? today;
-  const doneMap = new Map(
-    (completions ?? [])
-      .filter(
-        (c: any) =>
-          c.shift_anchor_date === anchorDate && (c.shift_code ?? null) === shiftType
-      )
-      .map((c: any) => [c.template_id, c.employee_id])
-  );
-
-  const checklist: ChecklistItem[] = (templates ?? [])
-    .filter((t: any) => !t.branch_id || t.branch_id === myBranchId)
-    .filter((t: any) => !t.shift_type || !shiftType || t.shift_type === shiftType)
-    .map((t: any) => ({
-      id: t.id,
-      title: t.title,
-      done: doneMap.has(t.id),
-      doneBy: null,
-    }));
 
   const tasks: OneOffTask[] = (tasksRaw ?? [])
     // Branch scoping is only for the "open to whoever's on shift" tasks
@@ -239,12 +201,12 @@ export default async function ClockPage() {
         {/* Tasks only appear once they're actually on shift — otherwise the
             screen nags people about work on their day off. */}
         {open ? (
-          <StaffTasks checklist={checklist} tasks={tasks} projects={projects} />
+          <StaffTasks tasks={tasks} projects={projects} />
         ) : (
-          (checklist.length > 0 || tasks.length > 0 || projects.length > 0) && (
+          (tasks.length > 0 || projects.length > 0) && (
             <div className="card">
               <p className="text-[13px] text-inkMuted">
-                Clock in to see your checklist and tasks for the shift.
+                Clock in to see your tasks for the shift.
               </p>
             </div>
           )
