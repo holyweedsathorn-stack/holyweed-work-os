@@ -201,7 +201,13 @@ export default async function ClockPage() {
         {/* Tasks only appear once they're actually on shift — otherwise the
             screen nags people about work on their day off. */}
         {open ? (
-          <StaffTasks tasks={tasks} projects={projects} />
+          <StaffTasks
+            tasks={tasks}
+            projects={projects}
+            hideEmptyMessage={
+              !("error" in shiftChecklists) && shiftChecklists.checklists.some((c) => !c.submission)
+            }
+          />
         ) : (
           (tasks.length > 0 || projects.length > 0) && (
             <div className="card">

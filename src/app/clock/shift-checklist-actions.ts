@@ -188,6 +188,15 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
   if (ticked.some((id) => !validIds.has(id))) {
     return { ok: false, error: "The checklist changed — reload the page and try again." };
   }
+  // Unticked tasks are allowed, but only with a reason — so a half-done list
+  // can't be waved through silently.
+  const untickedCount = validIds.size - ticked.length;
+  if (untickedCount > 0 && !note) {
+    return {
+      ok: false,
+      error: `${untickedCount} task${untickedCount === 1 ? " isn't" : "s aren't"} ticked — write a note saying why before you submit.`,
+    };
+  }
 
   const extMatch = photo.name.match(/\.[a-zA-Z0-9]+$/);
   const ext = (extMatch?.[0] || ".jpg").toLowerCase();
@@ -238,6 +247,51 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
   revalidatePath("/clock");
   revalidatePath("/checklists");
   return { ok: true, shareText };
+}
+
+/**
+ * Share an already-submitted checklist for the current shift to LINE (for
+ * when it wasn't shared at submit time): the report text and a short-lived
+ * link to its photo, if the app still has it.
+ */
+export async function getChecklistShare(
+  checklistId: string
+): Promise<{ ok: true; shareText: string; photoUrl: string | null } | { ok: false; error: string }> {
+  const guard = await requireEmployee("clock.getChecklistShare");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const current = await currentShiftFor(guard.employeeId);
+  if (!current) return { ok: false, error: "You're not on a shift right now." };
+  const { shift } = current;
+
+  const admin = createAdminClient();
+  const { data: sub } = await admin
+    .from("shift_checklist_submissions")
+    .select("submitted_by_name, ticked_item_ids, total_items, on_time, note, photo_path")
+    .eq("org_id", guard.orgId)
+    .eq("branch_id", shift.branch_id)
+    .eq("checklist_id", checklistId)
+    .eq("shift_anchor_date", shift.shift_date)
+    .eq("shift_code", shift.shift_type)
+    .maybeSingle();
+  if (!sub) return { ok: false, error: "That checklist hasn't been submitted for this shift." };
+
+  const [shareText, { data: signed }] = await Promise.all([
+    buildShareText({
+      orgId: guard.orgId,
+      checklistId,
+      branchId: shift.branch_id,
+      shiftDate: shift.shift_date,
+      shiftCode: shift.shift_type,
+      shiftLabel: current.label,
+      submittedBy: sub.submitted_by_name as string,
+      tickedIds: new Set(sub.ticked_item_ids as string[]),
+      totalItems: sub.total_items as number,
+      onTime: sub.on_time as boolean,
+      note: (sub.note as string) ?? null,
+    }),
+    admin.storage.from(PHOTO_BUCKET).createSignedUrl(sub.photo_path as string, 10 * 60),
+  ]);
+  return { ok: true, shareText, photoUrl: signed?.signedUrl ?? null };
 }
 
 /**

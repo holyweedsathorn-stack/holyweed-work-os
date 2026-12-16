@@ -30,9 +30,12 @@ const STATUS_LABEL: Record<MyProject["status"], string> = {
 export function StaffTasks({
   tasks,
   projects,
+  hideEmptyMessage = false,
 }: {
   tasks: OneOffTask[];
   projects: MyProject[];
+  /** Skip "Nothing assigned…" — e.g. while shift checklists are still due. */
+  hideEmptyMessage?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -53,6 +56,7 @@ export function StaffTasks({
   const nothingAtAll = tasks.length === 0 && projects.length === 0;
 
   if (nothingAtAll) {
+    if (hideEmptyMessage) return null;
     return (
       <div className="card">
         <p className="text-[13px] text-inkMuted">
