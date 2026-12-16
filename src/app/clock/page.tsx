@@ -19,7 +19,7 @@ import { MyShifts } from "@/components/MyShifts";
 import { ShiftChecklists } from "@/components/ShiftChecklists";
 import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
 import { ChatWidget } from "@/components/ChatWidget";
-import { type ShiftCode, type ShiftType } from "@/lib/shifts";
+import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
   entryDurationMs,
@@ -127,8 +127,20 @@ export default async function ClockPage({
     .filter((e) => Date.now() - new Date(e.clock_in).getTime() < 7 * 86400000)
     .reduce((sum, e) => sum + entryDurationMs(e), 0);
 
-  const branch = (employee as any)?.branch;
+  const homeBranch = (employee as any)?.branch as { name: string; slug: string } | null;
   const myBranchId = (employee as any)?.branch_id;
+  // The header shows where they're working NOW: the branch of the shift
+  // they're rostered on right now, else where they clocked in, else their
+  // home branch. (Managers often cover the other branch.)
+  const liveShift = activeShift(
+    ((myShiftRows ?? []) as { shift_date: string; shift_type: ShiftCode; branch_id: string }[]),
+    (shiftTypeRows ?? []) as ShiftType[]
+  );
+  const workingBranchId = liveShift?.branch_id ?? (open as any)?.branch_id ?? myBranchId;
+  const workingBranch = ((branchRows ?? []) as any[]).find((b) => b.id === workingBranchId);
+  const branch: { name: string; slug: string } | null = workingBranch
+    ? { name: workingBranch.name as string, slug: workingBranch.slug as string }
+    : homeBranch;
 
   const myShifts = (myShiftRows ?? []) as {
     shift_date: string;
