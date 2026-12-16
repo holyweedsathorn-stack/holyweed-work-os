@@ -111,6 +111,12 @@ export function ApprovalQueue({
                 )}
               </div>
 
+              {a.kind === "shift_swap" && a.swap_shift_id && (
+                <p className="text-[12.5px] font-medium m-0" style={{ color: "var(--accent)" }}>
+                  Approving updates the schedule automatically.
+                </p>
+              )}
+
               {a.note && (
                 <p className="text-[13.5px] leading-relaxed text-inkSecondary m-0">{a.note}</p>
               )}

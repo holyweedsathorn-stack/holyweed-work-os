@@ -11,6 +11,7 @@ import {
   type ApprovalKind,
 } from "@/lib/types";
 import { DateInput } from "@/components/DateInput";
+import { SwapShiftPicker } from "@/components/SwapShiftPicker";
 
 const inputClass =
   "w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent";
@@ -130,17 +131,21 @@ export function RequestForm({ mine }: { mine: Approval[] }) {
             })}
           </div>
 
-          <label className="text-[12px] font-semibold text-inkSecondary">
-            {spec.what}
-            <input
-              name="title"
-              required
-              maxLength={200}
-              placeholder={spec.hint}
-              className={inputClass + " mt-1.5"}
-              style={inputStyle}
-            />
-          </label>
+          {kind === "shift_swap" ? (
+            <SwapShiftPicker />
+          ) : (
+            <label className="text-[12px] font-semibold text-inkSecondary">
+              {spec.what}
+              <input
+                name="title"
+                required
+                maxLength={200}
+                placeholder={spec.hint}
+                className={inputClass + " mt-1.5"}
+                style={inputStyle}
+              />
+            </label>
+          )}
 
           {spec.amount && (
             <label className="text-[12px] font-semibold text-inkSecondary">
@@ -156,7 +161,7 @@ export function RequestForm({ mine }: { mine: Approval[] }) {
             </label>
           )}
 
-          {spec.date && (
+          {spec.date && kind !== "shift_swap" && (
             <label className="text-[12px] font-semibold text-inkSecondary">
               Which day
               <DateInput

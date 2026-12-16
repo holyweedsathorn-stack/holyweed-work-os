@@ -126,6 +126,9 @@ export default async function ApprovalsPage({
                         {a.decision_note && (
                           <i className="text-inkSecondary"> — “{a.decision_note}”</i>
                         )}
+                        {a.swap_applied_at && (
+                          <span style={{ color: "var(--accent)" }}> · schedule updated</span>
+                        )}
                       </span>
                       {requestPhotoUrlById.get(a.id) && (
                         <a
