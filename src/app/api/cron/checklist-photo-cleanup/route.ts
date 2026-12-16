@@ -28,12 +28,16 @@ export async function GET(req: NextRequest) {
   const day = 24 * 60 * 60 * 1000;
   const { data, error } = await admin
     .from("shift_checklist_submissions")
-    .select("photo_path")
+    .select("photo_path, item_photos")
     .lt("submitted_at", new Date(Date.now() - KEEP_DAYS * day).toISOString())
     .gte("submitted_at", new Date(Date.now() - SCAN_DAYS * day).toISOString());
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
 
-  const paths = (data ?? []).map((r: any) => r.photo_path as string).filter(Boolean);
+  const paths = Array.from(
+    new Set(
+      (data ?? []).flatMap((r: any) => [r.photo_path as string, ...Object.values((r.item_photos ?? {}) as Record<string, string>)])
+    )
+  ).filter(Boolean);
   let removed = 0;
   for (let i = 0; i < paths.length; i += 500) {
     const { data: gone, error: rmError } = await admin.storage.from(BUCKET).remove(paths.slice(i, i + 500));

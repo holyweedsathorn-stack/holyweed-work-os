@@ -20,7 +20,8 @@ export type RecentSubmission = {
   onTime: boolean;
   submittedAt: string;
   note: string | null;
-  photoUrl: string | null;
+  /** Short-lived links to the photos, one per done task (empty once cleaned up). */
+  photoUrls: string[];
 };
 
 export type ChecklistBoard =
@@ -67,7 +68,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
       admin.from("shifts").select("employee_id, branch_id, shift_date, shift_type").eq("org_id", guard.orgId).gte("shift_date", start).lt("shift_date", end),
       admin
         .from("shift_checklist_submissions")
-        .select("id, branch_id, checklist_id, shift_anchor_date, shift_code, submitted_by_name, ticked_item_ids, total_items, photo_path, note, on_time, submitted_at")
+        .select("id, branch_id, checklist_id, shift_anchor_date, shift_code, submitted_by_name, ticked_item_ids, total_items, photo_path, item_photos, note, on_time, submitted_at")
         .eq("org_id", guard.orgId)
         .gte("shift_anchor_date", start)
         .lt("shift_anchor_date", end)
@@ -109,7 +110,10 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
   // Latest 30 submissions with short-lived photo links (bucket is private).
   const recent: RecentSubmission[] = await Promise.all(
     (subRows ?? []).slice(0, 30).map(async (s: any) => {
-      const { data: signed } = await admin.storage.from("checklist-photos").createSignedUrl(s.photo_path as string, 60 * 30);
+      const paths = photoPathsOf(s);
+      const { data: signed } = paths.length
+        ? await admin.storage.from("checklist-photos").createSignedUrls(paths, 60 * 30)
+        : { data: [] as { signedUrl: string | null }[] };
       return {
         id: s.id as string,
         checklistTitle: titleOf.get(s.checklist_id) ?? "Checklist",
@@ -122,7 +126,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
         onTime: s.on_time as boolean,
         submittedAt: s.submitted_at as string,
         note: (s.note as string) ?? null,
-        photoUrl: signed?.signedUrl ?? null,
+        photoUrls: (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u),
       };
     })
   );
@@ -207,7 +211,16 @@ export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checkl
 
 export type ResetResult = { ok: true; removed: number } | { ok: false; error: string };
 
-async function deleteSubmissions(orgId: string, rows: { id: string; photo_path: string | null }[]): Promise<ResetResult> {
+/** All photo paths of a submission: one per task, or the single photo of older submissions. */
+function photoPathsOf(row: { photo_path?: string | null; item_photos?: Record<string, string> | null }): string[] {
+  const perTask = Object.values(row.item_photos ?? {}).filter(Boolean);
+  return perTask.length > 0 ? perTask : row.photo_path ? [row.photo_path] : [];
+}
+
+async function deleteSubmissions(
+  orgId: string,
+  rows: { id: string; photo_path: string | null; item_photos?: Record<string, string> | null }[]
+): Promise<ResetResult> {
   if (rows.length === 0) return { ok: true, removed: 0 };
   const admin = createAdminClient();
   const { error } = await admin
@@ -216,7 +229,7 @@ async function deleteSubmissions(orgId: string, rows: { id: string; photo_path: 
     .eq("org_id", orgId)
     .in("id", rows.map((r) => r.id));
   if (error) return { ok: false, error: error.message };
-  const paths = rows.map((r) => r.photo_path).filter((p): p is string => !!p);
+  const paths = Array.from(new Set(rows.flatMap((r) => [...photoPathsOf(r), ...(r.photo_path ? [r.photo_path] : [])])));
   if (paths.length > 0) await admin.storage.from("checklist-photos").remove(paths);
   revalidatePath("/checklists");
   revalidatePath("/tasks");
@@ -231,7 +244,7 @@ export async function resetChecklistSubmission(id: string): Promise<ResetResult>
   const admin = createAdminClient();
   const { data } = await admin
     .from("shift_checklist_submissions")
-    .select("id, photo_path")
+    .select("id, photo_path, item_photos")
     .eq("org_id", guard.orgId)
     .eq("id", id);
   return deleteSubmissions(guard.orgId, (data ?? []) as any);
@@ -244,7 +257,7 @@ export async function resetRecentChecklistSubmissions(): Promise<ResetResult> {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("shift_checklist_submissions")
-    .select("id, photo_path")
+    .select("id, photo_path, item_photos")
     .eq("org_id", guard.orgId)
     .gte("submitted_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
   if (error) return { ok: false, error: error.message };
