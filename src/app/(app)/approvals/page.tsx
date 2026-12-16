@@ -23,9 +23,11 @@ export default async function ApprovalsPage({
   const branch = sp.branch || "all";
   const supabase = await createClient();
 
-  const select = "*, requester:employees(full_name, role_title)";
+  // approvals links to employees twice (requested_by, and the colleague in a
+  // shift swap), so name the link: requester = requested_by.
+  const select = "*, requester:employees!requested_by(full_name, role_title)";
 
-  const [{ data: branches }, { data: pending }, { data: decided }] = await Promise.all([
+  const [{ data: branches }, { data: pending, error: pendingError }, { data: decided, error: decidedError }] = await Promise.all([
     supabase.from("branches").select("*").returns<Branch[]>(),
     supabase
       .from("approvals")
@@ -91,6 +93,14 @@ export default async function ApprovalsPage({
       <Topbar title="Approvals" sub={sub} branch={branch} />
       <PulseBar />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
+        {(pendingError || decidedError) && (
+          <div
+            className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium mb-4"
+            style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
+          >
+            Couldn&apos;t load requests: {(pendingError ?? decidedError)?.message}
+          </div>
+        )}
         <ApprovalQueue pending={queue} branches={branches ?? []} photoUrlById={requestPhotoUrlById} />
 
         {history.length > 0 && (
