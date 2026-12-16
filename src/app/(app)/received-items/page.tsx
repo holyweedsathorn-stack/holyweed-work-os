@@ -1,6 +1,7 @@
 import { Topbar } from "@/components/Topbar";
 import { ReceivedItemsGallery } from "@/components/ReceivedItemsGallery";
 import { listReceivedItems } from "./actions";
+import { ReceivedItemsCleanupButton } from "@/components/ReceivedItemsCleanupButton";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,12 @@ export default async function ReceivedItemsPage({
             {loadError}
           </div>
         )}
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <p className="text-[12px] text-inkMuted m-0">
+            Photos are sent to the LINE report group. The app deletes received photos after 2 days and low-stock flags after 1 month.
+          </p>
+          <ReceivedItemsCleanupButton />
+        </div>
         <ReceivedItemsGallery items={items} />
       </div>
     </>
