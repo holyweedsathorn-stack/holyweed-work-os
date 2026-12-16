@@ -26,7 +26,48 @@ export type Result = { ok: true } | { ok: false; error: string };
  * `balanceDue` means the PMS says the guest still owes money: ask, then
  * call again with allowBalance.
  */
-export type PmsAwareResult = { ok: true; warning?: string } | { ok: false; error: string; balanceDue?: number };
+export type PmsAwareResult =
+  | { ok: true; warning?: string; shareText?: string }
+  | { ok: false; error: string; balanceDue?: number };
+
+/** Check-in result: on success, the report staff share to the LINE group. */
+export type CheckInResult = { ok: true; shareText: string } | { ok: false; error: string };
+
+const SOURCE_LABEL: Record<string, string> = {
+  booking_com: "Booking.com",
+  agoda: "Agoda",
+  airbnb: "Airbnb",
+  hostelworld: "Hostelworld",
+  expedia: "Expedia",
+  trip_com: "Trip.com",
+  direct: "Direct / walk-in",
+  other: "Other",
+};
+const PAYMENT_LABEL: Record<string, string> = {
+  ota_collect: "OTA collected",
+  cash: "Cash",
+  bank_transfer: "Bank transfer",
+};
+
+function fmtBkkDateTime(d: Date | string) {
+  return new Date(d).toLocaleString("en-GB", {
+    timeZone: "Asia/Bangkok",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+function fmtDay(date: string) {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+}
+async function branchNameOf(branchId: string | null | undefined) {
+  if (!branchId) return "";
+  const { data } = await createAdminClient().from("branches").select("name").eq("id", branchId).maybeSingle();
+  return (data?.name as string) ?? "";
+}
+const roomText = (roomNumber: string, bedNumber: string | null | undefined) =>
+  bedNumber ? `Room ${roomNumber} · Bed ${bedNumber}` : `Room ${roomNumber}`;
 
 const BOOKING_SOURCES = new Set<BookingSource>([
   "booking_com",
@@ -56,7 +97,7 @@ function checkPhoto(file: FormDataEntryValue | null, label: string): File | { er
  * data, so every photo stays in a private bucket behind a short-lived
  * signed URL, same as everywhere else.
  */
-export async function checkInGuest(formData: FormData): Promise<Result> {
+export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
   const guard = await requireEmployee("clock.checkInGuest");
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -295,9 +336,23 @@ export async function checkInGuest(formData: FormData): Promise<Result> {
     link: "/hostel",
   });
 
+  // The report staff post to the LINE group (with the room key photo).
+  const shareText = [
+    "🛏️ Check-in",
+    `${await branchNameOf(branchId)} · ${fmtBkkDateTime(new Date())}`,
+    `Guest: ${guestName ?? "—"}`,
+    `${roomText(roomNumber, bedNumber)} · ${SOURCE_LABEL[bookingSource] ?? bookingSource}`,
+    `Payment: ${PAYMENT_LABEL[paymentMethod] ?? paymentMethod}${amountThb != null ? ` · ฿${amountThb.toLocaleString("en-US")}` : ""}`,
+    expectedCheckoutDate ? `Check-out: ${fmtDay(expectedCheckoutDate)}` : "",
+    pmsRef ? `PMS booking #${pmsRef}` : "",
+    `By ${guard.fullName}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   revalidatePath("/clock");
   revalidatePath("/hostel");
-  return { ok: true };
+  return { ok: true, shareText };
 }
 
 /** Mark a guest as checked out — whoever's at the desk when they leave, not necessarily who checked them in. */
@@ -311,7 +366,7 @@ export async function checkOutGuest(
   const admin = createAdminClient();
   const { data: stay } = await admin
     .from("hostel_stays")
-    .select("id, org_id, checked_out_at, pms_booking_id")
+    .select("id, org_id, checked_out_at, pms_booking_id, pms_ref, branch_id, guest_name, room_number, bed_number, checked_in_at")
     .eq("id", stayId)
     .maybeSingle();
 
@@ -349,11 +404,24 @@ export async function checkOutGuest(
 
   if (error) return { ok: false, error: error.message };
 
+  // The report staff post to the LINE group.
+  const shareText = [
+    "👋 Check-out",
+    `${await branchNameOf(stay.branch_id as string)} · ${fmtBkkDateTime(new Date())}`,
+    `Guest: ${(stay.guest_name as string) || "—"}`,
+    roomText(stay.room_number as string, stay.bed_number as string | null),
+    stay.checked_in_at ? `Checked in: ${fmtBkkDateTime(stay.checked_in_at as string)}` : "",
+    stay.pms_ref ? `PMS booking #${stay.pms_ref}` : "",
+    `By ${guard.fullName}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   revalidatePath("/clock");
   revalidatePath("/hostel");
   return pmsUpdate?.pms_sync_error
-    ? { ok: true, warning: `Checked out here, but the PMS wasn't updated: ${pmsUpdate.pms_sync_error}` }
-    : { ok: true };
+    ? { ok: true, shareText, warning: `Checked out here, but the PMS wasn't updated: ${pmsUpdate.pms_sync_error}` }
+    : { ok: true, shareText };
 }
 
 /** PMS answers that need a person (or the PMS itself) before the change can go through. */

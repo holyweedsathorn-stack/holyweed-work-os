@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * After submitting: post the photos and report to the LINE group from the
@@ -73,7 +73,7 @@ export function ShareToLine({
           className="w-full rounded-[10px] text-[13.5px] font-bold text-white"
           style={{ background: "#06C755", minHeight: 46 }}
         >
-          Open LINE with the report (then attach the photos)
+          {files.length > 0 ? "Open LINE with the report (then attach the photos)" : "Open LINE with the report"}
         </button>
       )}
       <p className="text-[11.5px] text-inkMuted m-0">Choose LINE, then your report group, then Send.</p>
@@ -86,6 +86,41 @@ export function ShareToLine({
       >
         Done
       </button>
+    </div>
+  );
+}
+
+/**
+ * Ask for the LINE share screen from anywhere (e.g. a hostel row that is
+ * about to disappear from the list after check-out). LineShareHost, mounted
+ * once on the page, shows it as an overlay so it survives that re-render.
+ */
+export type LineShareRequest = { files: File[]; text: string; title?: string };
+
+const SHARE_EVENT = "hw-line-share";
+
+export function requestLineShare(req: LineShareRequest) {
+  window.dispatchEvent(new CustomEvent<LineShareRequest>(SHARE_EVENT, { detail: req }));
+}
+
+export function LineShareHost() {
+  const [req, setReq] = useState<LineShareRequest | null>(null);
+
+  useEffect(() => {
+    const on = (e: Event) => setReq((e as CustomEvent<LineShareRequest>).detail);
+    window.addEventListener(SHARE_EVENT, on);
+    return () => window.removeEventListener(SHARE_EVENT, on);
+  }, []);
+
+  if (!req) return null;
+  return (
+    <div
+      className="fixed inset-0 flex items-end justify-center px-4 pb-6"
+      style={{ background: "rgba(0,0,0,0.55)", zIndex: 60 }}
+    >
+      <div className="w-full max-w-sm">
+        <ShareToLine files={req.files} text={req.text} title={req.title} onDone={() => setReq(null)} />
+      </div>
     </div>
   );
 }
