@@ -17,9 +17,11 @@ export const config = {
      * check in each src/app/api/cron/.../route.ts — letting this middleware run
      * on them first was redirecting the unauthenticated request to
      * /login before that check ever ran.
+     * `api/sheets` is the Google Sheet sync (Apps Script, no session);
+     * it checks its own EXPENSE_SHEET_SECRET.
      * `.well-known` holds assetlinks.json, which Android fetches signed-out
      * to confirm the Android app belongs to this site.
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|api/cron|\\.well-known|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|txt)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|api/cron|api/sheets|\\.well-known|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|txt)$).*)",
   ],
 };
