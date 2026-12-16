@@ -60,12 +60,17 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const [photos, setPhotos] = useState<Record<string, TaskPhoto>>({});
   const [uploading, setUploading] = useState<Set<string>>(new Set());
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  // Tasks marked "Not needed this shift" (only tasks that allow it, e.g.
+  // check-in when no guest arrived). They need no photo and no reason.
+  const [notNeeded, setNotNeeded] = useState<Set<string>>(new Set());
   const [note, setNote] = useState("");
   // Turned on when someone submits with tasks unticked: a "why not done?"
   // box then appears under each unticked task.
   const [askReasons, setAskReasons] = useState(false);
   const sub = checklist.submission;
   const allItems = checklist.sections.flatMap((sec) => sec.items);
+  const optionalItems = allItems.filter((it) => it.optional);
+  const allOptional = optionalItems.length === allItems.length;
 
   if (toShare) {
     return (
@@ -106,7 +111,11 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       <div className="card text-[13px] flex flex-col gap-2.5">
         <div>
           <div className="font-semibold" style={{ color: "var(--accent)" }}>
-            Submitted with photos — {sub.ticked} of {sub.total} tasks done
+            {sub.ticked === 0 && sub.notNeeded > 0
+              ? "Submitted — nothing needed this shift"
+              : `Submitted with photos — ${sub.ticked} of ${sub.total} tasks done${
+                  sub.notNeeded > 0 ? `, ${sub.notNeeded} not needed` : ""
+                }`}
           </div>
           <div className="text-inkMuted text-[12px] mt-1">
             By {sub.byName} at {fmtTimeBKK(sub.at)}. One submission covers the whole shift.
@@ -133,6 +142,22 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       else next.delete(id);
       return next;
     });
+    if (on) setNotNeededFor(id, false);
+  }
+
+  function setNotNeededFor(id: string, on: boolean) {
+    setNotNeeded((prev) => {
+      if (prev.has(id) === on) return prev;
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function markAllNotNeeded() {
+    setError(null);
+    setNotNeeded(new Set(optionalItems.filter((it) => !tickedIds.has(it.id)).map((it) => it.id)));
   }
 
   // Shrink, get a one-time upload link, upload straight to storage. A photo
@@ -172,7 +197,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       setError("Wait for the photos to finish uploading.");
       return;
     }
-    if (tickedIds.size === 0) {
+    if (tickedIds.size === 0 && notNeeded.size < allItems.length) {
       setError("Take a photo of each task you finished first.");
       return;
     }
@@ -181,7 +206,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       setError(`Add a photo for each ticked task (${noPhoto.length} missing).`);
       return;
     }
-    const untickedItems = allItems.filter((it) => !tickedIds.has(it.id));
+    const untickedItems = allItems.filter((it) => !tickedIds.has(it.id) && !notNeeded.has(it.id));
     if (untickedItems.length > 0) {
       const empty = untickedItems.filter((it) => !(reasons[it.id] ?? "").trim());
       if (!askReasons || empty.length > 0) {
@@ -201,6 +226,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         checklistId: checklist.id,
         ticked,
         photos: Object.fromEntries(ticked.map((id) => [id, photos[id].path])),
+        notNeeded: allItems.filter((it) => notNeeded.has(it.id) && !tickedIds.has(it.id)).map((it) => it.id),
         reasons: Object.fromEntries(untickedItems.map((it) => [it.id, reasons[it.id] ?? ""])),
         note,
       });
@@ -213,18 +239,31 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   }
 
   const doneCount = allItems.filter((it) => tickedIds.has(it.id)).length;
+  const skipCount = allItems.filter((it) => notNeeded.has(it.id) && !tickedIds.has(it.id)).length;
 
   return (
     <form onSubmit={onSubmit} className="card flex flex-col gap-4">
       <p className="text-[12px] text-inkMuted m-0">
-        Take a photo of each task when it&apos;s done — the photo ticks it. {doneCount} of {allItems.length} done.
+        Take a photo of each task when it&apos;s done — the photo ticks it. {doneCount} of {allItems.length} done
+        {skipCount > 0 ? `, ${skipCount} not needed` : ""}.
       </p>
+      {allOptional && tickedIds.size === 0 && skipCount < allItems.length && (
+        <button
+          type="button"
+          onClick={markAllNotNeeded}
+          className="w-full rounded-[10px] text-[13px] font-semibold border"
+          style={{ borderColor: "var(--line-strong)", color: "var(--ink-secondary)", minHeight: 42 }}
+        >
+          No guests this shift — nothing needed
+        </button>
+      )}
       {checklist.sections.map((sec) => (
         <div key={sec.name}>
           <div className="text-[11.5px] font-bold text-inkMuted mb-2">{sec.name.toUpperCase()}</div>
           <div className="flex flex-col gap-3">
             {sec.items.map((it) => {
               const isTicked = tickedIds.has(it.id);
+              const isSkipped = !isTicked && notNeeded.has(it.id);
               const photo = photos[it.id];
               const busy = uploading.has(it.id);
               return (
@@ -237,8 +276,11 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
                       className="mt-1 w-[18px] h-[18px] flex-none"
                       aria-label={`${it.title} done`}
                     />
-                    <span className="flex-1 min-w-0">
-                      <span className="font-semibold block">{it.title}</span>
+                    <span className="flex-1 min-w-0" style={{ opacity: isSkipped ? 0.5 : 1 }}>
+                      <span className="font-semibold block">
+                        {it.title}
+                        {isSkipped && <span className="font-normal text-inkMuted"> — not needed</span>}
+                      </span>
                       {it.standard && <span className="text-inkMuted text-[12px] block">{it.standard}</span>}
                     </span>
                     {photo && (
@@ -246,8 +288,9 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
                       <img src={photo.preview} alt="" className="w-12 h-12 rounded-[8px] object-cover flex-none" />
                     )}
                   </div>
+                  <div className="mt-2 ml-[28px] flex flex-wrap gap-2">
                   <label
-                    className="mt-2 ml-[28px] inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
                     style={{
                       border: `1px solid ${photo ? "var(--line-strong)" : isTicked ? "var(--critical)" : "var(--accent)"}`,
                       color: photo ? "var(--ink-secondary)" : isTicked ? "var(--critical)" : "var(--accent)",
@@ -268,7 +311,22 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
                       }}
                     />
                   </label>
-                  {askReasons && !isTicked && (
+                  {it.optional && !isTicked && (
+                    <button
+                      type="button"
+                      onClick={() => setNotNeededFor(it.id, !isSkipped)}
+                      className="inline-flex items-center rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold"
+                      style={{
+                        border: "1px solid var(--line-strong)",
+                        color: "var(--ink-secondary)",
+                        background: isSkipped ? "var(--line)" : "transparent",
+                      }}
+                    >
+                      {isSkipped ? "Undo — it's needed" : "Not needed this shift"}
+                    </button>
+                  )}
+                  </div>
+                  {askReasons && !isTicked && !isSkipped && (
                     <input
                       value={reasons[it.id] ?? ""}
                       onChange={(e) => setReasons((prev) => ({ ...prev, [it.id]: e.target.value }))}
@@ -310,7 +368,13 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         className="w-full rounded-[10px] text-[13.5px] font-bold text-white disabled:opacity-60"
         style={{ background: "var(--accent)", minHeight: 46 }}
       >
-        {pending ? "Submitting…" : uploading.size > 0 ? "Uploading photos…" : "Submit checklist"}
+        {pending
+          ? "Submitting…"
+          : uploading.size > 0
+            ? "Uploading photos…"
+            : skipCount === allItems.length
+              ? "Submit — nothing needed"
+              : "Submit checklist"}
       </button>
     </form>
   );

@@ -16,6 +16,7 @@ export type RecentSubmission = {
   shiftCode: ShiftCode;
   byName: string;
   ticked: number;
+  notNeeded: number;
   total: number;
   onTime: boolean;
   submittedAt: string;
@@ -41,6 +42,27 @@ export type TodayBoard = {
   shifts: { code: ShiftCode; done: string[]; missing: string[] }[];
 }[];
 
+const SHIFT_CODES: ShiftCode[] = ["open", "mid", "close"];
+
+type ChecklistShifts = { id: string; title: string; shifts: Set<ShiftCode> };
+
+/** Active checklists in order, each with the shifts it has at least one active task on. */
+async function loadChecklistShifts(orgId: string): Promise<ChecklistShifts[]> {
+  const admin = createAdminClient();
+  const [{ data: lists }, { data: items }] = await Promise.all([
+    admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", orgId).eq("active", true).order("sort_order"),
+    admin.from("shift_checklist_items").select("checklist_id, shifts").eq("org_id", orgId).eq("active", true),
+  ]);
+  return (lists ?? []).map((l: any) => {
+    const shifts = new Set<ShiftCode>();
+    for (const it of (items ?? []) as { checklist_id: string; shifts: string[] | null }[]) {
+      if (it.checklist_id !== l.id) continue;
+      for (const c of it.shifts ?? SHIFT_CODES) if ((SHIFT_CODES as string[]).includes(c)) shifts.add(c as ShiftCode);
+    }
+    return { id: l.id as string, title: l.title as string, shifts };
+  });
+}
+
 function bangkokToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
 }
@@ -62,13 +84,13 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
   const { start, end } = monthRange(month);
   const today = bangkokToday();
 
-  const [{ data: lists }, { data: shiftRows }, { data: subRows }, { data: types }, { data: branches }, { data: emps }] =
+  const [checklists, { data: shiftRows }, { data: subRows }, { data: types }, { data: branches }, { data: emps }] =
     await Promise.all([
-      admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
+      loadChecklistShifts(guard.orgId),
       admin.from("shifts").select("employee_id, branch_id, shift_date, shift_type").eq("org_id", guard.orgId).gte("shift_date", start).lt("shift_date", end),
       admin
         .from("shift_checklist_submissions")
-        .select("id, branch_id, checklist_id, shift_anchor_date, shift_code, submitted_by_name, ticked_item_ids, total_items, photo_path, item_photos, note, on_time, submitted_at")
+        .select("id, branch_id, checklist_id, shift_anchor_date, shift_code, submitted_by_name, ticked_item_ids, not_needed_item_ids, total_items, photo_path, item_photos, note, on_time, submitted_at")
         .eq("org_id", guard.orgId)
         .gte("shift_anchor_date", start)
         .lt("shift_anchor_date", end)
@@ -78,7 +100,6 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
       admin.from("employees").select("id, full_name, branch_id").eq("org_id", guard.orgId),
     ]);
 
-  const checklists = (lists ?? []) as { id: string; title: string }[];
   const branchName = new Map((branches ?? []).map((b: any) => [b.id as string, b.name as string]));
   const titleOf = new Map(checklists.map((c) => [c.id, c.title]));
 
@@ -88,6 +109,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
     shift_anchor_date: s.shift_anchor_date,
     shift_code: s.shift_code,
     ticked: (s.ticked_item_ids as string[]).length,
+    notNeeded: ((s.not_needed_item_ids as string[]) ?? []).length,
     total: s.total_items,
     submitted_at: s.submitted_at,
   }));
@@ -96,7 +118,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
     shifts: (shiftRows ?? []) as RosteredShift[],
     submissions: subs,
     shiftTypes: (types ?? []) as ShiftType[],
-    checklistIds: checklists.map((c) => c.id),
+    checklists,
   });
 
   const empById = new Map((emps ?? []).map((e: any) => [e.id as string, e]));
@@ -122,6 +144,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
         shiftCode: s.shift_code as ShiftCode,
         byName: s.submitted_by_name as string,
         ticked: (s.ticked_item_ids as string[]).length,
+        notNeeded: ((s.not_needed_item_ids as string[]) ?? []).length,
         total: s.total_items as number,
         onTime: s.on_time as boolean,
         submittedAt: s.submitted_at as string,
@@ -148,10 +171,10 @@ function buildTodayBoard(input: {
   shiftRows: { branch_id: string; shift_date: string; shift_type: ShiftCode }[];
   subRows: { branch_id: string; checklist_id: string; shift_anchor_date: string; shift_code: string }[];
   branches: { id: string; name: string; slug: string }[];
-  checklists: { id: string; title: string }[];
+  checklists: ChecklistShifts[];
 }): TodayBoard {
   const { today, shiftRows, subRows, branches, checklists } = input;
-  const order: ShiftCode[] = ["open", "mid", "close"];
+  const order = SHIFT_CODES;
   const todayShifts = shiftRows.filter((s) => s.shift_date === today);
   return branches.map((b) => {
     const codes = new Set(todayShifts.filter((s) => s.branch_id === b.id).map((s) => s.shift_type));
@@ -168,10 +191,11 @@ function buildTodayBoard(input: {
               .filter((s) => s.branch_id === b.id && s.shift_anchor_date === today && s.shift_code === code)
               .map((s) => s.checklist_id)
           );
+          const due = checklists.filter((c) => c.shifts.has(code));
           return {
             code,
-            done: checklists.filter((c) => doneIds.has(c.id)).map((c) => c.title),
-            missing: checklists.filter((c) => !doneIds.has(c.id)).map((c) => c.title),
+            done: due.filter((c) => doneIds.has(c.id)).map((c) => c.title),
+            missing: due.filter((c) => !doneIds.has(c.id)).map((c) => c.title),
           };
         }),
     };
@@ -185,8 +209,8 @@ export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checkl
 
   const admin = createAdminClient();
   const today = bangkokToday();
-  const [{ data: lists }, { data: shiftRows }, { data: subRows }, { data: branches }] = await Promise.all([
-    admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
+  const [checklists, { data: shiftRows }, { data: subRows }, { data: branches }] = await Promise.all([
+    loadChecklistShifts(guard.orgId),
     admin.from("shifts").select("branch_id, shift_date, shift_type").eq("org_id", guard.orgId).eq("shift_date", today),
     admin
       .from("shift_checklist_submissions")
@@ -196,7 +220,6 @@ export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checkl
     admin.from("branches").select("id, name, slug").eq("org_id", guard.orgId),
   ]);
 
-  const checklists = (lists ?? []) as { id: string; title: string }[];
   return {
     checklistCount: checklists.length,
     today: buildTodayBoard({
@@ -262,4 +285,78 @@ export async function resetRecentChecklistSubmissions(): Promise<ResetResult> {
     .gte("submitted_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
   if (error) return { ok: false, error: error.message };
   return deleteSubmissions(guard.orgId, (data ?? []) as any);
+}
+
+export type ChecklistSetup =
+  | {
+      checklists: {
+        id: string;
+        title: string;
+        items: { id: string; section: string; title: string; shifts: ShiftCode[]; optional: boolean }[];
+      }[];
+    }
+  | { error: string };
+
+/** Every active task with the shifts it's on, for the "Tasks per shift" editor. Managers only. */
+export async function loadChecklistSetup(): Promise<ChecklistSetup> {
+  const guard = await requireManager("checklists.setup");
+  if (!guard.ok) return { error: guard.error };
+  const admin = createAdminClient();
+  const [{ data: lists }, { data: items }] = await Promise.all([
+    admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
+    admin
+      .from("shift_checklist_items")
+      .select("id, checklist_id, section, title, shifts, optional, sort_order")
+      .eq("org_id", guard.orgId)
+      .eq("active", true)
+      .order("sort_order"),
+  ]);
+  return {
+    checklists: (lists ?? []).map((l: any) => ({
+      id: l.id as string,
+      title: l.title as string,
+      items: (items ?? [])
+        .filter((i: any) => i.checklist_id === l.id)
+        .map((i: any) => ({
+          id: i.id as string,
+          section: i.section as string,
+          title: i.title as string,
+          shifts: SHIFT_CODES.filter((c) => ((i.shifts as string[]) ?? SHIFT_CODES).includes(c)),
+          optional: !!i.optional,
+        })),
+    })),
+  };
+}
+
+/**
+ * Change which shifts a task is on, and whether staff may mark it "Not
+ * needed this shift". Takes effect from the next time staff open the list;
+ * checklists already submitted keep what they had. Managers only.
+ */
+export async function updateChecklistItem(
+  itemId: string,
+  patch: { shifts?: ShiftCode[]; optional?: boolean }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.updateItem");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const update: { shifts?: ShiftCode[]; optional?: boolean } = {};
+  if (patch.shifts) {
+    const shifts = SHIFT_CODES.filter((c) => patch.shifts!.includes(c));
+    if (shifts.length === 0) return { ok: false, error: "A task needs at least one shift." };
+    update.shifts = shifts;
+  }
+  if (typeof patch.optional === "boolean") update.optional = patch.optional;
+  if (Object.keys(update).length === 0) return { ok: true };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("shift_checklist_items")
+    .update(update)
+    .eq("id", itemId)
+    .eq("org_id", guard.orgId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/checklists");
+  revalidatePath("/tasks");
+  revalidatePath("/clock");
+  return { ok: true };
 }

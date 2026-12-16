@@ -4,7 +4,8 @@ import { Topbar } from "@/components/Topbar";
 import { initials } from "@/lib/types";
 import { fmtDateTime } from "@/lib/dates";
 import { INCENTIVE_TIERS, incentiveTier, KPI_WEIGHTS } from "@/lib/checklist-kpi";
-import { loadChecklistBoard } from "./actions";
+import { loadChecklistBoard, loadChecklistSetup } from "./actions";
+import { ChecklistShiftEditor } from "@/components/ChecklistShiftEditor";
 import { ChecklistResetButton } from "@/components/ChecklistResetButton";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ export default async function ChecklistsPage({
   const sp = await searchParams;
   const branch = sp.branch || "all";
   const month = /^\d{4}-\d{2}$/.test(sp.month || "") ? (sp.month as string) : currentBangkokMonth();
-  const data = await loadChecklistBoard(month);
+  const [data, setup] = await Promise.all([loadChecklistBoard(month), loadChecklistSetup()]);
   const monthHref = (m: string) => `/checklists${m !== currentBangkokMonth() ? `?month=${m}` : ""}`;
   const w = (n: number) => `${Math.round(n * 100)}%`;
 
@@ -83,6 +84,16 @@ export default async function ChecklistsPage({
                 </div>
               )}
             </div>
+
+            {!("error" in setup) && (
+              <div className="card mb-4">
+                <h3 className="font-display text-[15px] font-semibold mb-1">Tasks per shift</h3>
+                <p className="text-[12px] text-inkMuted mb-3 mt-0">
+                  Choose which shifts each task is on. &quot;Only if guests&quot; tasks get a &quot;Not needed this shift&quot; button for staff, which counts as done in the KPI.
+                </p>
+                <ChecklistShiftEditor checklists={setup.checklists} />
+              </div>
+            )}
 
             <div className="card mb-4">
               <h3 className="font-display text-[15px] font-semibold mb-1">KPI — {monthLabel(month)}</h3>
@@ -148,7 +159,7 @@ export default async function ChecklistsPage({
                         </a>
                       ) : (
                         <div className="w-14 h-14 rounded-[9px] flex-none flex items-center justify-center text-[10px] text-inkMuted text-center leading-tight" style={{ background: "var(--line)" }}>
-                          Photo in LINE
+                          {r.ticked === 0 ? "No photos" : "Photo in LINE"}
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
@@ -170,6 +181,7 @@ export default async function ChecklistsPage({
                       </div>
                       <div className="text-right flex-none">
                         <div className="text-[12.5px] num font-semibold">{r.ticked}/{r.total}</div>
+                        {r.notNeeded > 0 && <div className="text-[11px] text-inkMuted">{r.notNeeded} not needed</div>}
                         <div className="text-[11px]" style={{ color: r.onTime ? "var(--accent)" : "var(--critical)" }}>
                           {r.onTime ? "On time" : "Late"} · {fmtDateTime(r.submittedAt)}
                         </div>

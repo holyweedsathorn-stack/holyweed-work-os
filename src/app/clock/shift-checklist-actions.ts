@@ -70,8 +70,11 @@ async function currentShiftFor(employeeId: string) {
 export type ShiftChecklistView = {
   id: string;
   title: string;
-  sections: { name: string; items: { id: string; title: string; standard: string | null }[] }[];
-  submission: { byName: string; at: string; ticked: number; total: number } | null;
+  sections: {
+    name: string;
+    items: { id: string; title: string; standard: string | null; optional: boolean }[];
+  }[];
+  submission: { byName: string; at: string; ticked: number; notNeeded: number; total: number } | null;
 };
 
 export type MyShiftChecklists = {
@@ -98,13 +101,14 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
       .order("sort_order"),
     admin
       .from("shift_checklist_items")
-      .select("id, checklist_id, section, title, standard, sort_order")
+      .select("id, checklist_id, section, title, standard, optional, sort_order")
       .eq("org_id", guard.orgId)
       .eq("active", true)
+      .contains("shifts", [shift.shift_type])
       .order("sort_order"),
     admin
       .from("shift_checklist_submissions")
-      .select("checklist_id, submitted_by_name, submitted_at, ticked_item_ids, total_items")
+      .select("checklist_id, submitted_by_name, submitted_at, ticked_item_ids, not_needed_item_ids, total_items")
       .eq("branch_id", shift.branch_id)
       .eq("shift_anchor_date", shift.shift_date)
       .eq("shift_code", shift.shift_type),
@@ -112,15 +116,23 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
 
   const subBy = new Map((subs ?? []).map((s: any) => [s.checklist_id as string, s]));
 
-  const checklists: ShiftChecklistView[] = (lists ?? []).map((l: any) => {
+  // A checklist with no tasks on this shift (e.g. all its tasks are
+  // Morning-only) isn't shown and isn't expected.
+  const checklists: ShiftChecklistView[] = (lists ?? []).flatMap((l: any) => {
     const sections: ShiftChecklistView["sections"] = [];
     for (const it of (items ?? []).filter((i: any) => i.checklist_id === l.id)) {
       let sec = sections.find((s) => s.name === it.section);
       if (!sec) sections.push((sec = { name: it.section as string, items: [] }));
-      sec.items.push({ id: it.id as string, title: it.title as string, standard: (it.standard as string) ?? null });
+      sec.items.push({
+        id: it.id as string,
+        title: it.title as string,
+        standard: (it.standard as string) ?? null,
+        optional: !!it.optional,
+      });
     }
     const sub: any = subBy.get(l.id);
-    return {
+    if (sections.length === 0 && !sub) return [];
+    return [{
       id: l.id as string,
       title: l.title as string,
       sections,
@@ -129,10 +141,11 @@ export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { erro
             byName: sub.submitted_by_name as string,
             at: sub.submitted_at as string,
             ticked: (sub.ticked_item_ids as string[]).length,
+            notNeeded: ((sub.not_needed_item_ids as string[]) ?? []).length,
             total: sub.total_items as number,
           }
         : null,
-    };
+    }];
   });
 
   return {
@@ -168,6 +181,7 @@ export async function prepareChecklistPhoto(
     .eq("checklist_id", checklistId)
     .eq("org_id", guard.orgId)
     .eq("active", true)
+    .contains("shifts", [current.shift.shift_type])
     .maybeSingle();
   if (!item) return { ok: false, error: "That task no longer exists — reload the page." };
 
@@ -183,7 +197,9 @@ export type ChecklistSubmission = {
   ticked: string[];
   /** Task id -> storage path of its photo (from prepareChecklistPhoto). One per ticked task. */
   photos: Record<string, string>;
-  /** Task id -> why it wasn't done. One per unticked task. */
+  /** Task ids marked "Not needed this shift" (only tasks that allow it). */
+  notNeeded?: string[];
+  /** Task id -> why it wasn't done. One per task neither ticked nor "not needed". */
   reasons: Record<string, string>;
   note: string;
 };
@@ -198,6 +214,8 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
 
   const checklistId = String(input.checklistId || "");
   const ticked = Array.from(new Set((input.ticked ?? []).map(String)));
+  const tickedSet = new Set(ticked);
+  const notNeeded = Array.from(new Set((input.notNeeded ?? []).map(String))).filter((id) => !tickedSet.has(id));
   const generalNote = String(input.note || "").trim().slice(0, 500);
 
   const current = await currentShiftFor(guard.employeeId);
@@ -218,15 +236,20 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
 
   const { data: items } = await admin
     .from("shift_checklist_items")
-    .select("id, title")
+    .select("id, title, optional")
     .eq("checklist_id", checklistId)
     .eq("active", true)
+    .contains("shifts", [shift.shift_type])
     .order("sort_order");
   const validIds = new Set((items ?? []).map((i: any) => i.id as string));
-  if (validIds.size === 0) return { ok: false, error: "That checklist has no tasks." };
-  if (ticked.length === 0) return { ok: false, error: "Tick the tasks you finished first." };
-  if (ticked.some((id) => !validIds.has(id))) {
+  const optionalIds = new Set((items ?? []).filter((i: any) => i.optional).map((i: any) => i.id as string));
+  if (validIds.size === 0) return { ok: false, error: "That checklist has no tasks on this shift." };
+  if (ticked.some((id) => !validIds.has(id)) || notNeeded.some((id) => !optionalIds.has(id))) {
     return { ok: false, error: "The checklist changed — reload the page and try again." };
+  }
+  const notNeededSet = new Set(notNeeded);
+  if (ticked.length === 0 && notNeeded.length < validIds.size) {
+    return { ok: false, error: "Tick the tasks you finished first." };
   }
 
   // Every ticked task needs its own photo, uploaded into this shift's folder
@@ -253,8 +276,9 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
   // Unticked tasks are allowed, but each needs its own reason, so a
   // half-done list can't be waved through silently. The reasons are stored
   // in the submission's note, one line per task, above any general note.
-  const tickedSet = new Set(ticked);
-  const unticked = (items ?? []).filter((i: any) => !tickedSet.has(i.id)) as { id: string; title: string }[];
+  const unticked = (items ?? []).filter(
+    (i: any) => !tickedSet.has(i.id) && !notNeededSet.has(i.id)
+  ) as { id: string; title: string }[];
   const reasonOf = (id: string) => String(input.reasons?.[id] || "").trim().slice(0, 200);
   const missing = unticked.filter((i) => !reasonOf(i.id));
   if (missing.length > 0) {
@@ -282,8 +306,9 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
     submitted_by: guard.employeeId,
     submitted_by_name: guard.fullName,
     ticked_item_ids: ticked,
+    not_needed_item_ids: notNeeded,
     total_items: validIds.size,
-    photo_path: photos[ordered[0]],
+    photo_path: ordered.length > 0 ? photos[ordered[0]] : null,
     item_photos: photos,
     note,
     on_time: onTime,
@@ -306,6 +331,7 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
     shiftLabel: current.label,
     submittedBy: guard.fullName,
     tickedIds: tickedSet,
+    notNeededIds: notNeededSet,
     totalItems: validIds.size,
     onTime,
     note,
@@ -333,7 +359,7 @@ export async function getChecklistShare(
   const admin = createAdminClient();
   const { data: sub } = await admin
     .from("shift_checklist_submissions")
-    .select("submitted_by_name, ticked_item_ids, total_items, on_time, note, photo_path, item_photos")
+    .select("submitted_by_name, ticked_item_ids, not_needed_item_ids, total_items, on_time, note, photo_path, item_photos")
     .eq("org_id", guard.orgId)
     .eq("branch_id", shift.branch_id)
     .eq("checklist_id", checklistId)
@@ -352,6 +378,7 @@ export async function getChecklistShare(
       shiftLabel: current.label,
       submittedBy: sub.submitted_by_name as string,
       tickedIds: new Set(sub.ticked_item_ids as string[]),
+      notNeededIds: new Set((sub.not_needed_item_ids as string[]) ?? []),
       totalItems: sub.total_items as number,
       onTime: sub.on_time as boolean,
       note: (sub.note as string) ?? null,
@@ -384,6 +411,7 @@ async function buildShareText(p: {
   shiftLabel: string;
   submittedBy: string;
   tickedIds: Set<string>;
+  notNeededIds: Set<string>;
   totalItems: number;
   onTime: boolean;
   note: string | null;
@@ -396,6 +424,7 @@ async function buildShareText(p: {
       .select("id, title")
       .eq("checklist_id", p.checklistId)
       .eq("active", true)
+      .contains("shifts", [p.shiftCode])
       .order("sort_order"),
     admin.from("branches").select("name").eq("id", p.branchId).maybeSingle(),
     admin
@@ -410,7 +439,10 @@ async function buildShareText(p: {
   const names = Array.from(
     new Set((rostered ?? []).map((r: any) => (r.employee?.full_name as string) ?? "").filter(Boolean))
   );
-  const notDone = (items ?? []).filter((i: any) => !p.tickedIds.has(i.id)).map((i: any) => i.title as string);
+  const notDone = (items ?? [])
+    .filter((i: any) => !p.tickedIds.has(i.id) && !p.notNeededIds.has(i.id))
+    .map((i: any) => i.title as string);
+  const allNotNeeded = p.tickedIds.size === 0 && p.notNeededIds.size > 0 && notDone.length === 0;
   const date = new Date(`${p.shiftDate}T00:00:00Z`).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
@@ -418,11 +450,13 @@ async function buildShareText(p: {
   });
 
   const lines = [
-    `${notDone.length === 0 ? "✅" : "⚠️"} ${list?.title ?? "Shift checklist"}`,
+    `${allNotNeeded ? "➖" : notDone.length === 0 ? "✅" : "⚠️"} ${list?.title ?? "Shift checklist"}`,
     `${branch?.name ?? ""} · ${p.shiftLabel} · ${date}`,
     `On shift: ${names.length > 0 ? names.join(", ") : "—"}`,
     `Submitted by ${p.submittedBy} · ${p.onTime ? "on time" : "LATE"}`,
-    `Tasks: ${p.tickedIds.size}/${p.totalItems}`,
+    allNotNeeded
+      ? "Nothing needed this shift (no guests)"
+      : `Tasks: ${p.tickedIds.size}/${p.totalItems}${p.notNeededIds.size > 0 ? ` · ${p.notNeededIds.size} not needed` : ""}`,
   ];
   if (notDone.length > 0) {
     // When tasks are unticked the note holds one "• task: reason" line each
