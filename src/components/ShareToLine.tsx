@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { makePhotoCollages } from "@/lib/photo-collage";
 
 /**
  * After submitting: post the photos and report to the LINE group from the
@@ -10,19 +11,59 @@ import { useEffect, useState } from "react";
  * pass the photos through to LINE; then it's a long-press → Paste.
  */
 export function ShareToLine({
-  files,
+  files: photos,
+  labels,
   text,
   onDone,
   title = "Submitted ✅ Now send it to the LINE report group.",
 }: {
   files: File[];
+  /** One name per photo (e.g. the task). With 2+ photos they're sent as one album image. */
+  labels?: string[];
   text: string;
   onDone: () => void;
   title?: string;
 }) {
   const [status, setStatus] = useState<string | null>(null);
+  // 2+ photos: combine them into one album image (grid with each task's name)
+  // so LINE shows one tidy picture instead of a long run of photos.
+  // Built before the tap, because the share sheet must open straight from it.
+  const wantAlbum = photos.length > 1;
+  const [album, setAlbum] = useState<{ files: File[]; preview: string } | null>(null);
+  const [albumFailed, setAlbumFailed] = useState(false);
+  const [separate, setSeparate] = useState(false);
+
+  useEffect(() => {
+    if (!wantAlbum) return;
+    let cancelled = false;
+    let preview = "";
+    const heading = text.split("\n").slice(0, 2);
+    makePhotoCollages(
+      photos.map((file, i) => ({ file, label: labels?.[i] })),
+      heading
+    ).then((made) => {
+      if (cancelled) return;
+      if (!made || made.length === 0) {
+        setAlbumFailed(true);
+        return;
+      }
+      preview = URL.createObjectURL(made[0]);
+      setAlbum({ files: made, preview });
+    });
+    return () => {
+      cancelled = true;
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [photos, labels, text, wantAlbum]);
+
+  const useAlbum = wantAlbum && !separate && !albumFailed;
+  const preparing = useAlbum && !album;
+  const files = useAlbum ? album?.files ?? [] : photos;
   const canShareFiles =
-    files.length > 0 && typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files });
+    photos.length > 0 &&
+    typeof navigator !== "undefined" &&
+    !!navigator.canShare &&
+    navigator.canShare({ files: photos });
 
   async function copyText() {
     try {
@@ -57,14 +98,23 @@ export function ShareToLine({
       <pre className="whitespace-pre-wrap text-[12px] rounded-[9px] p-2.5 m-0" style={{ background: "var(--surface-2)", fontFamily: "inherit" }}>
         {text}
       </pre>
+      {useAlbum && album && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={album.preview} alt="Photo album preview" className="w-full rounded-[9px] border" style={{ borderColor: "var(--line)" }} />
+      )}
       {canShareFiles ? (
         <button
           type="button"
           onClick={share}
-          className="w-full rounded-[10px] text-[13.5px] font-bold text-white"
+          disabled={preparing}
+          className="w-full rounded-[10px] text-[13.5px] font-bold text-white disabled:opacity-60"
           style={{ background: "#06C755", minHeight: 46 }}
         >
-          Share {files.length} photo{files.length === 1 ? "" : "s"} + report to LINE
+          {preparing
+            ? `Making the photo album (${photos.length} photos)…`
+            : useAlbum
+              ? `Share photo album (${photos.length} photos) + report to LINE`
+              : `Share ${files.length} photo${files.length === 1 ? "" : "s"} + report to LINE`}
         </button>
       ) : (
         <button
@@ -77,6 +127,15 @@ export function ShareToLine({
         </button>
       )}
       <p className="text-[11.5px] text-inkMuted m-0">Choose LINE, then your report group, then Send.</p>
+      {canShareFiles && wantAlbum && !albumFailed && (
+        <button
+          type="button"
+          onClick={() => setSeparate((v) => !v)}
+          className="text-[11.5px] underline text-inkMuted self-start p-0 bg-transparent border-0"
+        >
+          {separate ? "Send as one photo album instead" : "Send the photos separately instead"}
+        </button>
+      )}
       {status && <p className="text-[12px] text-inkSecondary m-0">{status}</p>}
       <button
         type="button"
@@ -95,7 +154,7 @@ export function ShareToLine({
  * about to disappear from the list after check-out). LineShareHost, mounted
  * once on the page, shows it as an overlay so it survives that re-render.
  */
-export type LineShareRequest = { files: File[]; text: string; title?: string };
+export type LineShareRequest = { files: File[]; labels?: string[]; text: string; title?: string };
 
 const SHARE_EVENT = "hw-line-share";
 
@@ -119,7 +178,7 @@ export function LineShareHost() {
       style={{ background: "rgba(0,0,0,0.55)", zIndex: 60 }}
     >
       <div className="w-full max-w-sm">
-        <ShareToLine files={req.files} text={req.text} title={req.title} onDone={() => setReq(null)} />
+        <ShareToLine files={req.files} labels={req.labels} text={req.text} title={req.title} onDone={() => setReq(null)} />
       </div>
     </div>
   );

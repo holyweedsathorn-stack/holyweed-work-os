@@ -57,7 +57,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   // Set right after a successful submit: the photos and report to share to LINE.
-  const [toShare, setToShare] = useState<{ files: File[]; text: string } | null>(null);
+  const [toShare, setToShare] = useState<{ files: File[]; labels: string[]; text: string } | null>(null);
   const [tickedIds, setTickedIds] = useState<Set<string>>(new Set());
   const [photos, setPhotos] = useState<Record<string, TaskPhoto>>({});
   const [uploading, setUploading] = useState<Set<string>>(new Set());
@@ -78,6 +78,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
     return (
       <ShareToLine
         files={toShare.files}
+        labels={toShare.labels}
         text={toShare.text}
         onDone={() => {
           setToShare(null);
@@ -97,15 +98,17 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
           return;
         }
         const files: File[] = [];
-        for (const [i, url] of res.photoUrls.entries()) {
+        const labels: string[] = [];
+        for (const [i, photo] of res.photos.entries()) {
           try {
-            const blob = await (await fetch(url)).blob();
+            const blob = await (await fetch(photo.url)).blob();
             files.push(new File([blob], `checklist-${i + 1}.jpg`, { type: blob.type || "image/jpeg" }));
+            labels.push(photo.label);
           } catch {
             // skip a photo that can't be fetched
           }
         }
-        setToShare({ files, text: res.shareText });
+        setToShare({ files, labels, text: res.shareText });
       });
     }
 
@@ -236,7 +239,12 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         setError(res.error);
         return;
       }
-      setToShare({ files: ticked.map((id) => photos[id].file), text: res.shareText });
+      const titleOf = new Map(allItems.map((it) => [it.id, it.title]));
+      setToShare({
+        files: ticked.map((id) => photos[id].file),
+        labels: ticked.map((id) => titleOf.get(id) ?? ""),
+        text: res.shareText,
+      });
     });
   }
 
