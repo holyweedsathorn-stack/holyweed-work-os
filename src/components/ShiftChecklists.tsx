@@ -48,6 +48,10 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const [error, setError] = useState<string | null>(null);
   // Set right after a successful submit: the photo and report to share to LINE.
   const [toShare, setToShare] = useState<{ file: File | null; text: string } | null>(null);
+  const [tickedIds, setTickedIds] = useState<Set<string>>(new Set());
+  // Turned on when someone submits with tasks unticked: a "why not done?"
+  // box then appears under each unticked task.
+  const [askReasons, setAskReasons] = useState(false);
   const sub = checklist.submission;
 
   if (toShare) {
@@ -108,11 +112,18 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
     e.preventDefault();
     setError(null);
     const fd = new FormData(e.currentTarget);
-    const totalTasks = checklist.sections.reduce((n, sec) => n + sec.items.length, 0);
-    const unticked = totalTasks - fd.getAll("ticked").length;
-    if (fd.getAll("ticked").length > 0 && unticked > 0 && !String(fd.get("note") || "").trim()) {
-      setError(`${unticked} task${unticked === 1 ? " isn't" : "s aren't"} ticked — write a note saying why before you submit.`);
-      return;
+    const untickedItems = checklist.sections.flatMap((sec) => sec.items).filter((it) => !tickedIds.has(it.id));
+    if (tickedIds.size > 0 && untickedItems.length > 0) {
+      const empty = untickedItems.filter((it) => !String(fd.get(`reason_${it.id}`) || "").trim());
+      if (!askReasons || empty.length > 0) {
+        setAskReasons(true);
+        setError(
+          `${untickedItems.length} task${untickedItems.length === 1 ? " isn't" : "s aren't"} ticked — write why under each one${
+            askReasons ? ` (${empty.length} still empty)` : ""
+          }.`
+        );
+        return;
+      }
     }
     start(async () => {
       const photo = fd.get("photo");
@@ -141,15 +152,46 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         <div key={sec.name}>
           <div className="text-[11.5px] font-bold text-inkMuted mb-2">{sec.name.toUpperCase()}</div>
           <div className="flex flex-col gap-2.5">
-            {sec.items.map((it) => (
-              <label key={it.id} className="flex items-start gap-2.5 text-[13px] cursor-pointer">
-                <input type="checkbox" name="ticked" value={it.id} className="mt-1 w-[18px] h-[18px] flex-none" />
-                <span>
-                  <span className="font-semibold block">{it.title}</span>
-                  {it.standard && <span className="text-inkMuted text-[12px] block">{it.standard}</span>}
-                </span>
-              </label>
-            ))}
+            {sec.items.map((it) => {
+              const isTicked = tickedIds.has(it.id);
+              return (
+                <div key={it.id}>
+                  <label className="flex items-start gap-2.5 text-[13px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      name="ticked"
+                      value={it.id}
+                      checked={isTicked}
+                      onChange={(e) => {
+                        const next = new Set(tickedIds);
+                        if (e.target.checked) next.add(it.id);
+                        else next.delete(it.id);
+                        setTickedIds(next);
+                      }}
+                      className="mt-1 w-[18px] h-[18px] flex-none"
+                    />
+                    <span>
+                      <span className="font-semibold block">{it.title}</span>
+                      {it.standard && <span className="text-inkMuted text-[12px] block">{it.standard}</span>}
+                    </span>
+                  </label>
+                  {askReasons && !isTicked && (
+                    <input
+                      name={`reason_${it.id}`}
+                      maxLength={200}
+                      placeholder="Why wasn't this done?"
+                      className="w-full rounded-[9px] border px-3 text-[13.5px] outline-none focus:border-accent mt-1.5 ml-[28px]"
+                      style={{
+                        borderColor: "var(--critical)",
+                        background: "var(--surface)",
+                        minHeight: 40,
+                        width: "calc(100% - 28px)",
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       ))}
@@ -160,7 +202,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       </label>
 
       <label className="text-[12px] font-semibold text-inkSecondary block">
-        Notes (required if any task isn't ticked)
+        Notes (optional)
         <input
           name="note"
           maxLength={500}
