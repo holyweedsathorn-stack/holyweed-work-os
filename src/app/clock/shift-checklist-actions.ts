@@ -353,7 +353,9 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
  */
 export async function getChecklistShare(
   checklistId: string
-): Promise<{ ok: true; shareText: string; photoUrls: string[] } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; shareText: string; photos: { url: string; label: string }[] } | { ok: false; error: string }
+> {
   const guard = await requireEmployee("clock.getChecklistShare");
   if (!guard.ok) return { ok: false, error: guard.error };
   const current = await currentShiftFor(guard.employeeId);
@@ -372,7 +374,9 @@ export async function getChecklistShare(
     .maybeSingle();
   if (!sub) return { ok: false, error: "That checklist hasn't been submitted for this shift." };
 
-  const [shareText, { data: signed }] = await Promise.all([
+  const photoList = submissionPhotos(sub);
+  const itemIds = photoList.map((p) => p.itemId).filter((id): id is string => !!id);
+  const [shareText, { data: signed }, { data: titled }] = await Promise.all([
     buildShareText({
       orgId: guard.orgId,
       checklistId,
@@ -387,19 +391,37 @@ export async function getChecklistShare(
       onTime: sub.on_time as boolean,
       note: (sub.note as string) ?? null,
     }),
-    admin.storage.from(PHOTO_BUCKET).createSignedUrls(submissionPhotoPaths(sub), 10 * 60),
+    admin.storage.from(PHOTO_BUCKET).createSignedUrls(
+      photoList.map((p) => p.path),
+      10 * 60
+    ),
+    itemIds.length > 0
+      ? admin.from("shift_checklist_items").select("id, title, sort_order").in("id", itemIds)
+      : Promise.resolve({ data: [] as { id: string; title: string; sort_order: number }[] }),
   ]);
-  return {
-    ok: true,
-    shareText,
-    photoUrls: (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u),
-  };
+  const titleOf = new Map((titled ?? []).map((t: any) => [t.id as string, t.title as string]));
+  const orderOf = new Map((titled ?? []).map((t: any) => [t.id as string, (t.sort_order as number) ?? 0]));
+  const photos = photoList
+    .map((p, i) => ({
+      url: signed?.[i]?.signedUrl ?? "",
+      label: p.itemId ? titleOf.get(p.itemId) ?? "" : "",
+      order: p.itemId ? orderOf.get(p.itemId) ?? 0 : 0,
+    }))
+    .filter((p) => !!p.url)
+    .sort((a, b) => a.order - b.order)
+    .map(({ url, label }) => ({ url, label }));
+  return { ok: true, shareText, photos };
 }
 
-/** All photo paths of a submission: one per task, or the single photo of older submissions. */
-function submissionPhotoPaths(sub: { photo_path?: string | null; item_photos?: Record<string, string> | null }): string[] {
-  const perTask = Object.values(sub.item_photos ?? {}).filter(Boolean);
-  return perTask.length > 0 ? perTask : sub.photo_path ? [sub.photo_path] : [];
+/** All photos of a submission: one per task, or the single photo of older submissions. */
+function submissionPhotos(sub: {
+  photo_path?: string | null;
+  item_photos?: Record<string, string> | null;
+}): { itemId: string | null; path: string }[] {
+  const perTask = Object.entries(sub.item_photos ?? {})
+    .filter(([, path]) => !!path)
+    .map(([itemId, path]) => ({ itemId, path }));
+  return perTask.length > 0 ? perTask : sub.photo_path ? [{ itemId: null, path: sub.photo_path }] : [];
 }
 
 /**
