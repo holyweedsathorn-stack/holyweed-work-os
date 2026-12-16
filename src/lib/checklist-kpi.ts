@@ -3,13 +3,15 @@
  * photographed, on-time checklists.
  *
  * The rule, in plain words:
- *   - Every rostered shift (shifts table) expects every active checklist for
- *     that branch to be submitted once. The checklists belong to the SHIFT,
+ *   - Every rostered shift (shifts table) expects each active checklist that
+ *     has tasks on that shift (Midnight / Morning / Evening) to be submitted
+ *     once. The checklists belong to the SHIFT,
  *     not one person, so everyone rostered on that shift shares the result —
  *     nobody is marked down because a colleague pressed Submit.
  *   - "Done with photo" (85%): a submission needs a photo to exist at all, so
  *     completion and photo are one thing. Within a submission, the share of
- *     tasks ticked is used (a list with 8 of 10 ticked counts 80%).
+ *     tasks ticked is used (a list with 8 of 10 ticked counts 80%). Tasks
+ *     marked "Not needed this shift" (no guests) count as done.
  *     A missing submission counts 0.
  *   - "On time" (15%): submitted before the shift ended (plus a short grace).
  *     A missing submission counts 0.
@@ -52,6 +54,8 @@ export type SubmissionLite = {
   shift_anchor_date: string;
   shift_code: ShiftCode;
   ticked: number;
+  /** Tasks marked "Not needed this shift" — count as done. */
+  notNeeded?: number;
   total: number;
   submitted_at: string;
 };
@@ -73,8 +77,8 @@ export function computeChecklistKpi(input: {
   shifts: RosteredShift[];
   submissions: SubmissionLite[];
   shiftTypes: ShiftType[];
-  /** Checklist ids that apply (active ones). */
-  checklistIds: string[];
+  /** Active checklists, each with the shifts it has tasks on. */
+  checklists: { id: string; shifts: ReadonlySet<ShiftCode> }[];
   now?: Date;
 }): Map<string, EmployeeKpi> {
   const now = (input.now ?? new Date()).getTime();
@@ -94,12 +98,13 @@ export function computeChecklistKpi(input: {
 
     const a = acc.get(sh.employee_id) ?? { shifts: 0, expected: 0, submitted: 0, done: 0, onTime: 0 };
     a.shifts += 1;
-    for (const checklistId of input.checklistIds) {
+    for (const { id: checklistId, shifts } of input.checklists) {
+      if (!shifts.has(sh.shift_type)) continue;
       a.expected += 1;
       const sub = bySlot.get(`${sh.branch_id}|${checklistId}|${sh.shift_date}|${sh.shift_type}`);
       if (!sub) continue;
       a.submitted += 1;
-      a.done += sub.total > 0 ? Math.min(1, sub.ticked / sub.total) : 0;
+      a.done += sub.total > 0 ? Math.min(1, (sub.ticked + (sub.notNeeded ?? 0)) / sub.total) : 0;
       const deadline = endsAt.getTime() + ON_TIME_GRACE_MINUTES * 60000;
       if (new Date(sub.submitted_at).getTime() <= deadline) a.onTime += 1;
     }
