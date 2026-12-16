@@ -152,7 +152,7 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
 
   const checklistId = String(formData.get("checklist_id") || "");
   const ticked = Array.from(new Set(formData.getAll("ticked").map(String)));
-  const note = String(formData.get("note") || "").trim().slice(0, 500) || null;
+  const generalNote = String(formData.get("note") || "").trim().slice(0, 500);
 
   const photo = formData.get("photo");
   if (!(photo instanceof File) || photo.size === 0) {
@@ -179,24 +179,35 @@ export async function submitShiftChecklist(formData: FormData): Promise<SubmitRe
 
   const { data: items } = await admin
     .from("shift_checklist_items")
-    .select("id")
+    .select("id, title")
     .eq("checklist_id", checklistId)
-    .eq("active", true);
+    .eq("active", true)
+    .order("sort_order");
   const validIds = new Set((items ?? []).map((i: any) => i.id as string));
   if (validIds.size === 0) return { ok: false, error: "That checklist has no tasks." };
   if (ticked.length === 0) return { ok: false, error: "Tick the tasks you finished first." };
   if (ticked.some((id) => !validIds.has(id))) {
     return { ok: false, error: "The checklist changed — reload the page and try again." };
   }
-  // Unticked tasks are allowed, but only with a reason — so a half-done list
-  // can't be waved through silently.
-  const untickedCount = validIds.size - ticked.length;
-  if (untickedCount > 0 && !note) {
+  // Unticked tasks are allowed, but each needs its own reason, so a
+  // half-done list can't be waved through silently. The reasons are stored
+  // in the submission's note, one line per task, above any general note.
+  const tickedSet = new Set(ticked);
+  const unticked = (items ?? []).filter((i: any) => !tickedSet.has(i.id)) as { id: string; title: string }[];
+  const missing = unticked.filter((i) => !String(formData.get(`reason_${i.id}`) || "").trim());
+  if (missing.length > 0) {
     return {
       ok: false,
-      error: `${untickedCount} task${untickedCount === 1 ? " isn't" : "s aren't"} ticked — write a note saying why before you submit.`,
+      error: `Write why each unticked task wasn't done (${missing.length} still empty).`,
     };
   }
+  const reasonLines = unticked.map(
+    (i) => `• ${i.title}: ${String(formData.get(`reason_${i.id}`)).trim().slice(0, 200)}`
+  );
+  const note =
+    [...reasonLines, generalNote ? (reasonLines.length > 0 ? `Note: ${generalNote}` : generalNote) : ""]
+      .filter(Boolean)
+      .join("\n") || null;
 
   const extMatch = photo.name.match(/\.[a-zA-Z0-9]+$/);
   const ext = (extMatch?.[0] || ".jpg").toLowerCase();
@@ -347,8 +358,14 @@ async function buildShareText(p: {
     `Submitted by ${p.submittedBy} · ${p.onTime ? "on time" : "LATE"}`,
     `Tasks: ${p.tickedIds.size}/${p.totalItems}`,
   ];
-  if (notDone.length > 0) lines.push(`Not done: ${notDone.join(", ")}`);
-  if (p.note) lines.push(`Note: ${p.note}`);
+  if (notDone.length > 0) {
+    // When tasks are unticked the note holds one "• task: reason" line each
+    // (plus any general note), so print it under "Not done".
+    lines.push("Not done:");
+    lines.push(p.note ?? notDone.map((t) => `• ${t}`).join("\n"));
+  } else if (p.note) {
+    lines.push(`Note: ${p.note}`);
+  }
 
   return lines.join("\n");
 }
