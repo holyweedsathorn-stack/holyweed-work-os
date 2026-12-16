@@ -1,0 +1,166 @@
+import Link from "next/link";
+import { Topbar } from "@/components/Topbar";
+import { initials } from "@/lib/types";
+import { fmtDateTime } from "@/lib/dates";
+import { INCENTIVE_TIERS, incentiveTier, KPI_WEIGHTS } from "@/lib/checklist-kpi";
+import { loadChecklistBoard } from "./actions";
+
+export const dynamic = "force-dynamic";
+
+function currentBangkokMonth(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit" }).format(new Date());
+}
+function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+function monthLabel(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+const SHIFT_LABEL = { open: "Open", mid: "Mid", close: "Close" } as const;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+export default async function ChecklistsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ branch?: string; month?: string }>;
+}) {
+  const sp = await searchParams;
+  const branch = sp.branch || "all";
+  const month = /^\d{4}-\d{2}$/.test(sp.month || "") ? (sp.month as string) : currentBangkokMonth();
+  const data = await loadChecklistBoard(month);
+  const monthHref = (m: string) => `/checklists${m !== currentBangkokMonth() ? `?month=${m}` : ""}`;
+  const w = (n: number) => `${Math.round(n * 100)}%`;
+
+  return (
+    <>
+      <Topbar title="Shift Checklists" sub="Photo-proof checklists per shift, and each person's KPI" branch={branch} />
+      <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
+        <div className="flex items-center gap-2 mb-4">
+          <Link href={monthHref(shiftMonth(month, -1))} className="rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border" style={{ borderColor: "var(--line-strong)", color: "var(--ink-secondary)" }}>
+            ← Prev
+          </Link>
+          <span className="text-[13.5px] font-semibold flex-1 text-center">{monthLabel(month)}</span>
+          <Link href={monthHref(shiftMonth(month, 1))} className="rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border" style={{ borderColor: "var(--line-strong)", color: "var(--ink-secondary)" }}>
+            Next →
+          </Link>
+        </div>
+
+        {"error" in data ? (
+          <div className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
+            {data.error}
+          </div>
+        ) : (
+          <>
+            <div className="card mb-4">
+              <h3 className="font-display text-[15px] font-semibold mb-3">Today</h3>
+              {data.today.every((b) => b.shifts.length === 0) ? (
+                <p className="text-[13px] text-inkMuted m-0">No one is rostered today.</p>
+              ) : (
+                <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
+                  {data.today.filter((b) => b.shifts.length > 0).map((b) => (
+                    <div key={b.branchName}>
+                      <div className="text-[12px] font-bold text-inkMuted mb-1.5">{b.branchName.toUpperCase()}</div>
+                      {b.shifts.map((s) => (
+                        <div key={s.code} className="text-[13px] py-1.5" style={{ borderTop: "1px solid var(--line)" }}>
+                          <span className="font-semibold">{SHIFT_LABEL[s.code]}</span>
+                          <span className="text-inkMuted"> — {s.done.length} of {s.done.length + s.missing.length} in</span>
+                          {s.missing.length > 0 && (
+                            <div className="text-[12px]" style={{ color: "var(--critical)" }}>
+                              Missing: {s.missing.join(", ")}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="card mb-4">
+              <h3 className="font-display text-[15px] font-semibold mb-1">KPI — {monthLabel(month)}</h3>
+              <p className="text-[12px] text-inkMuted mb-3 mt-0">
+                Score = {w(KPI_WEIGHTS.done)} done with photo + {w(KPI_WEIGHTS.onTime)} on time. Checklists belong to the shift, so everyone rostered on it shares the result.
+                Only finished shifts count. Suggested tiers ({INCENTIVE_TIERS.map((t) => `${t.minScore}%+ ${t.label.toLowerCase()}`).join(", ")}) are for reference — not linked to payroll.
+              </p>
+              {data.kpi.length === 0 ? (
+                <p className="text-[13px] text-inkMuted m-0">No finished rostered shifts this month yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr>
+                        {["Staff", "Branch", "Shifts", "Submitted", "Done w/ photo", "On time", "KPI", "Suggested"].map((h, i) => (
+                          <th key={h} className={`text-[11px] font-semibold uppercase tracking-wide text-inkMuted pb-2 ${i > 1 ? "text-right" : "text-left"}`}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.kpi.map((k) => (
+                        <tr key={k.employeeId}>
+                          <td className="py-2.5 pr-3" style={{ borderTop: "1px solid var(--line)" }}>
+                            <div className="flex items-center gap-2">
+                              <div className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[10px] font-semibold flex-none" style={{ background: "linear-gradient(155deg, var(--accent), #1a3d2b)" }}>
+                                {initials(k.name)}
+                              </div>
+                              <span className="text-[12.5px] font-semibold">{k.name}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 text-[12.5px] text-inkSecondary" style={{ borderTop: "1px solid var(--line)" }}>{k.branchName}</td>
+                          <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{k.shifts}</td>
+                          <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{k.submitted}/{k.expected}</td>
+                          <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{pct(k.doneRate)}</td>
+                          <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{pct(k.onTimeRate)}</td>
+                          <td className="py-2.5 text-[14px] text-right num font-bold" style={{ borderTop: "1px solid var(--line)" }}>{k.score.toFixed(1)}%</td>
+                          <td className="py-2.5 text-[12px] text-right text-inkMuted" style={{ borderTop: "1px solid var(--line)" }}>{incentiveTier(k.score).label}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="card">
+              <h3 className="font-display text-[15px] font-semibold mb-3">Latest submissions</h3>
+              {data.recent.length === 0 ? (
+                <p className="text-[13px] text-inkMuted m-0">Nothing submitted in {monthLabel(month)} yet.</p>
+              ) : (
+                <div className="flex flex-col">
+                  {data.recent.map((r) => (
+                    <div key={r.id} className="flex items-center gap-3 py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
+                      {r.photoUrl ? (
+                        <a href={r.photoUrl} target="_blank" rel="noreferrer" className="flex-none">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={r.photoUrl} alt="" className="w-14 h-14 rounded-[9px] object-cover" />
+                        </a>
+                      ) : (
+                        <div className="w-14 h-14 rounded-[9px] flex-none" style={{ background: "var(--line)" }} />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-semibold truncate">{r.checklistTitle}</div>
+                        <div className="text-[12px] text-inkMuted">
+                          {r.branchName} · {SHIFT_LABEL[r.shiftCode]} {r.shiftDate} · {r.byName}
+                        </div>
+                        {r.note && <div className="text-[12px] text-inkSecondary truncate">“{r.note}”</div>}
+                      </div>
+                      <div className="text-right flex-none">
+                        <div className="text-[12.5px] num font-semibold">{r.ticked}/{r.total}</div>
+                        <div className="text-[11px]" style={{ color: r.onTime ? "var(--accent)" : "var(--critical)" }}>
+                          {r.onTime ? "On time" : "Late"} · {fmtDateTime(r.submittedAt)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

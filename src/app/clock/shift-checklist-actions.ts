@@ -1,0 +1,225 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireEmployee } from "@/lib/guard";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { addDays } from "@/lib/types";
+import {
+  activeShift,
+  shiftWindow,
+  typeFor,
+  type ShiftCode,
+  type ShiftType,
+} from "@/lib/shifts";
+import { ON_TIME_GRACE_MINUTES } from "@/lib/checklist-kpi";
+
+export type Result = { ok: true } | { ok: false; error: string };
+
+const PHOTO_BUCKET = "checklist-photos";
+/** A shift that ended this recently can still be submitted (it just won't count as on time). */
+const LATE_SUBMIT_WINDOW_MS = 3 * 60 * 60 * 1000;
+
+function bangkokToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+}
+
+type MyShift = { shift_date: string; shift_type: ShiftCode; branch_id: string };
+
+/**
+ * The shift a checklist should be filed against: the one running now, or —
+ * so a closing person finishing a few minutes after the end isn't locked
+ * out — the one that ended within the last few hours.
+ */
+async function currentShiftFor(employeeId: string) {
+  const admin = createAdminClient();
+  const today = bangkokToday();
+  const [{ data: rows }, { data: typeRows }] = await Promise.all([
+    admin
+      .from("shifts")
+      .select("shift_date, shift_type, branch_id")
+      .eq("employee_id", employeeId)
+      .gte("shift_date", addDays(today, -2))
+      .lte("shift_date", addDays(today, 1)),
+    admin.from("shift_types").select("*"),
+  ]);
+  const shifts = (rows ?? []) as MyShift[];
+  const types = (typeRows ?? []) as ShiftType[];
+
+  const live = activeShift(shifts, types);
+  if (live) {
+    const type = typeFor(types, live.shift_type, live.branch_id)!;
+    return { shift: live, endsAt: shiftWindow(live.shift_date, type).endsAt, label: type.label };
+  }
+
+  const now = Date.now();
+  let best: { s: MyShift; endsAt: Date; label: string } | null = null;
+  for (const s of shifts) {
+    const type = typeFor(types, s.shift_type, s.branch_id);
+    if (!type) continue;
+    const { endsAt } = shiftWindow(s.shift_date, type);
+    const ago = now - endsAt.getTime();
+    if (ago >= 0 && ago <= LATE_SUBMIT_WINDOW_MS && (!best || endsAt > best.endsAt)) {
+      best = { s, endsAt, label: type.label };
+    }
+  }
+  return best ? { shift: best.s, endsAt: best.endsAt, label: best.label } : null;
+}
+
+export type ShiftChecklistView = {
+  id: string;
+  title: string;
+  sections: { name: string; items: { id: string; title: string; standard: string | null }[] }[];
+  submission: { byName: string; at: string; ticked: number; total: number } | null;
+};
+
+export type MyShiftChecklists = {
+  shift: { anchorDate: string; code: ShiftCode; label: string } | null;
+  checklists: ShiftChecklistView[];
+};
+
+/** What the clock screen shows: today's shift and the state of each checklist. */
+export async function getMyShiftChecklists(): Promise<MyShiftChecklists | { error: string }> {
+  const guard = await requireEmployee("clock.shiftChecklists", { silent: true });
+  if (!guard.ok) return { error: guard.error };
+
+  const current = await currentShiftFor(guard.employeeId);
+  if (!current) return { shift: null, checklists: [] };
+
+  const admin = createAdminClient();
+  const { shift } = current;
+  const [{ data: lists }, { data: items }, { data: subs }] = await Promise.all([
+    admin
+      .from("shift_checklists")
+      .select("id, title, sort_order")
+      .eq("org_id", guard.orgId)
+      .eq("active", true)
+      .order("sort_order"),
+    admin
+      .from("shift_checklist_items")
+      .select("id, checklist_id, section, title, standard, sort_order")
+      .eq("org_id", guard.orgId)
+      .eq("active", true)
+      .order("sort_order"),
+    admin
+      .from("shift_checklist_submissions")
+      .select("checklist_id, submitted_by_name, submitted_at, ticked_item_ids, total_items")
+      .eq("branch_id", shift.branch_id)
+      .eq("shift_anchor_date", shift.shift_date)
+      .eq("shift_code", shift.shift_type),
+  ]);
+
+  const subBy = new Map((subs ?? []).map((s: any) => [s.checklist_id as string, s]));
+
+  const checklists: ShiftChecklistView[] = (lists ?? []).map((l: any) => {
+    const sections: ShiftChecklistView["sections"] = [];
+    for (const it of (items ?? []).filter((i: any) => i.checklist_id === l.id)) {
+      let sec = sections.find((s) => s.name === it.section);
+      if (!sec) sections.push((sec = { name: it.section as string, items: [] }));
+      sec.items.push({ id: it.id as string, title: it.title as string, standard: (it.standard as string) ?? null });
+    }
+    const sub: any = subBy.get(l.id);
+    return {
+      id: l.id as string,
+      title: l.title as string,
+      sections,
+      submission: sub
+        ? {
+            byName: sub.submitted_by_name as string,
+            at: sub.submitted_at as string,
+            ticked: (sub.ticked_item_ids as string[]).length,
+            total: sub.total_items as number,
+          }
+        : null,
+    };
+  });
+
+  return {
+    shift: { anchorDate: shift.shift_date, code: shift.shift_type, label: current.label },
+    checklists,
+  };
+}
+
+/**
+ * Submit one checklist for the current shift: the ticked tasks plus a photo.
+ * The photo is mandatory — that is what makes "completed" and "photo sent"
+ * the same thing for the KPI.
+ */
+export async function submitShiftChecklist(formData: FormData): Promise<Result> {
+  const guard = await requireEmployee("clock.submitShiftChecklist");
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const checklistId = String(formData.get("checklist_id") || "");
+  const ticked = Array.from(new Set(formData.getAll("ticked").map(String)));
+  const note = String(formData.get("note") || "").trim().slice(0, 500) || null;
+
+  const photo = formData.get("photo");
+  if (!(photo instanceof File) || photo.size === 0) {
+    return { ok: false, error: "Please attach the photo — it's what proves the work was done." };
+  }
+  if (!photo.type.startsWith("image/")) return { ok: false, error: "Only photos are supported." };
+  if (photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
+
+  const current = await currentShiftFor(guard.employeeId);
+  if (!current) {
+    return { ok: false, error: "You can only submit a checklist during your rostered shift." };
+  }
+  const { shift } = current;
+
+  const admin = createAdminClient();
+  const { data: list } = await admin
+    .from("shift_checklists")
+    .select("id")
+    .eq("id", checklistId)
+    .eq("org_id", guard.orgId)
+    .eq("active", true)
+    .maybeSingle();
+  if (!list) return { ok: false, error: "That checklist no longer exists." };
+
+  const { data: items } = await admin
+    .from("shift_checklist_items")
+    .select("id")
+    .eq("checklist_id", checklistId)
+    .eq("active", true);
+  const validIds = new Set((items ?? []).map((i: any) => i.id as string));
+  if (validIds.size === 0) return { ok: false, error: "That checklist has no tasks." };
+  if (ticked.length === 0) return { ok: false, error: "Tick the tasks you finished first." };
+  if (ticked.some((id) => !validIds.has(id))) {
+    return { ok: false, error: "The checklist changed — reload the page and try again." };
+  }
+
+  const extMatch = photo.name.match(/\.[a-zA-Z0-9]+$/);
+  const ext = (extMatch?.[0] || ".jpg").toLowerCase();
+  const photoPath = `${guard.orgId}/${shift.branch_id}/${shift.shift_date}-${shift.shift_type}/${crypto.randomUUID()}${ext}`;
+  const { error: uploadError } = await admin.storage
+    .from(PHOTO_BUCKET)
+    .upload(photoPath, photo, { contentType: photo.type || "image/jpeg" });
+  if (uploadError) return { ok: false, error: uploadError.message };
+
+  const onTime = Date.now() <= current.endsAt.getTime() + ON_TIME_GRACE_MINUTES * 60000;
+  const { error } = await admin.from("shift_checklist_submissions").insert({
+    org_id: guard.orgId,
+    branch_id: shift.branch_id,
+    checklist_id: checklistId,
+    shift_anchor_date: shift.shift_date,
+    shift_code: shift.shift_type,
+    submitted_by: guard.employeeId,
+    submitted_by_name: guard.fullName,
+    ticked_item_ids: ticked,
+    total_items: validIds.size,
+    photo_path: photoPath,
+    note,
+    on_time: onTime,
+  });
+
+  if (error) {
+    await admin.storage.from(PHOTO_BUCKET).remove([photoPath]);
+    if (error.code === "23505") {
+      return { ok: false, error: "Someone on your shift already submitted this checklist." };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath("/clock");
+  revalidatePath("/checklists");
+  return { ok: true };
+}
