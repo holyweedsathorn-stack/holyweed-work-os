@@ -38,6 +38,8 @@ const PATHS: Record<string, string> = {
     '<path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M13 8l4 4-4 4M8.5 12H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   bed:
     '<path d="M3.5 19v-9a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 16h17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.5 19v2M20.5 19v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="5.5" y="9.5" width="6" height="3.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  sparkle:
+    '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9L12 3.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z" fill="currentColor"/>',
   dots:
     '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
   scale:

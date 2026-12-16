@@ -20,6 +20,7 @@ function isGroup(entry: NavEntry): entry is NavGroup {
 const NAV_ITEMS: NavEntry[] = [
   { href: "/dashboard", label: "Overview", icon: "grid" },
   { href: "/approvals", label: "Approvals", icon: "inbox" },
+  { href: "/assistant", label: "Assistant", icon: "sparkle" },
   {
     group: "Workforce",
     icon: "users",
