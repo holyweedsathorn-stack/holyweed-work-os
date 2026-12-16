@@ -75,7 +75,11 @@ export function ReceivedItemTile({
           pointerEvents: item.photoUrl ? "auto" : "none",
           opacity: item.photoUrl ? 1 : 0.6,
         }}
-      />
+      >
+        {!item.photoUrl && (
+          <span className="flex w-full h-full items-center justify-center text-[11px] text-inkMuted">Photo in LINE</span>
+        )}
+      </a>
       {isLowStock && (
         <span
           className="chip absolute top-1.5 left-1.5"

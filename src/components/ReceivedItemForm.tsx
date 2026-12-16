@@ -3,6 +3,8 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { logReceivedItem, type ItemReportType } from "@/app/clock/received-item-actions";
+import { shrinkPhoto } from "@/lib/shrink-photo";
+import { ShareToLine } from "@/components/ShareToLine";
 
 const TYPES: { id: ItemReportType; label: string; question: string; placeholder: string; button: string }[] = [
   {
@@ -38,6 +40,8 @@ export function ReceivedItemForm() {
   const [sent, setSent] = useState(false);
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  // Set right after logging: the photo and report to share to the LINE group.
+  const [toShare, setToShare] = useState<{ file: File; text: string } | null>(null);
 
   const spec = TYPES.find((t) => t.id === type) ?? TYPES[0];
 
@@ -61,16 +65,41 @@ export function ReceivedItemForm() {
   function submit(formData: FormData) {
     setError(null);
     start(async () => {
+      // Shrink before upload: faster on mobile data, and small enough for LINE.
+      const original = formData.get("photo");
+      let file = original instanceof File ? original : null;
+      if (file && file.size > 0) {
+        const small = await shrinkPhoto(file);
+        if (small) {
+          file = new File([small], "photo.jpg", { type: "image/jpeg" });
+          formData.set("photo", file);
+        }
+      }
       const res = await logReceivedItem(formData);
       if (!res.ok) {
         setError(res.error);
         return;
       }
       reset();
-      setSent(true);
       setOpen(false);
+      if (file) setToShare({ file, text: res.shareText });
+      else setSent(true);
       router.refresh();
     });
+  }
+
+  if (toShare) {
+    return (
+      <ShareToLine
+        files={[toShare.file]}
+        text={toShare.text}
+        title="Logged ✅ Now send the photo to the LINE report group."
+        onDone={() => {
+          setToShare(null);
+          setSent(true);
+        }}
+      />
+    );
   }
 
   return (
@@ -97,7 +126,7 @@ export function ReceivedItemForm() {
           className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium"
           style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
         >
-          Logged — your manager can see it.
+          Logged — the photo is in the LINE group.
         </div>
       )}
 
@@ -190,8 +219,8 @@ export function ReceivedItemForm() {
 
       {!open && !sent && (
         <p className="text-[13px] text-inkMuted m-0">
-          Deliveries, stock, packages, or something running low — snap a photo and it goes
-          straight into the log.
+          Deliveries, stock, packages, or something running low — snap a photo, then send it to the
+          LINE report group. The app deletes received photos after 2 days and low-stock flags after 1 month.
         </p>
       )}
     </div>

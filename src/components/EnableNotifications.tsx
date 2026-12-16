@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { isSubscribed, pushPermission, pushSupported, subscribeToPush } from "@/lib/push-client";
-import { sendTestNotification } from "@/app/notification-test-actions";
 
 /**
  * "Enable notifications" banner — same shape and dismissal pattern as
@@ -14,18 +13,13 @@ import { sendTestNotification } from "@/app/notification-test-actions";
  * can't be re-asked from script. The person has to tap first.
  */
 export function EnableNotifications() {
-  // "on" = this device is subscribed: show the small "send me a test" row
-  // instead of the banner. "unsupported" / "denied" / "off" (banner was
+  // "on" = this device is subscribed: nothing is shown. "unsupported" / "denied" / "off" (banner was
   // dismissed) show a one-line row saying why, so staff are never left with
   // no way to turn notifications on and no idea why.
   const [status, setStatus] = useState<
     "checking" | "offer" | "asking" | "unsupported" | "denied" | "off" | "on"
   >("checking");
   const [error, setError] = useState<string | null>(null);
-  const [test, setTest] = useState<{ state: "idle" | "sending" } | { state: "sent" | "failed"; message: string }>({
-    state: "idle",
-  });
-
   useEffect(() => {
     let cancelled = false;
 
@@ -85,24 +79,7 @@ export function EnableNotifications() {
     }
   }
 
-  async function sendTest() {
-    setTest({ state: "sending" });
-    try {
-      const result = await sendTestNotification();
-      setTest(
-        result.ok
-          ? {
-              state: "sent",
-              message: `Sent to ${result.devices} device${result.devices === 1 ? "" : "s"}. It should pop up in a few seconds.`,
-            }
-          : { state: "failed", message: result.error }
-      );
-    } catch {
-      setTest({ state: "failed", message: "Couldn't reach the server. Check your connection and try again." });
-    }
-  }
-
-  if (status === "checking") return null;
+  if (status === "checking" || status === "on") return null;
 
   if (status === "unsupported" || status === "denied" || status === "off") {
     return (
@@ -127,36 +104,6 @@ export function EnableNotifications() {
             Turn on
           </button>
         )}
-      </div>
-    );
-  }
-
-  if (status === "on") {
-    return (
-      <div
-        className="rounded-card px-4 py-3 flex items-center gap-3 flex-wrap"
-        style={{ background: "var(--surface)", border: "1px solid var(--line)" }}
-      >
-        <span className="text-[12.5px] text-inkSecondary flex-1 min-w-[160px]">
-          Notifications are on for this device.
-          {test.state === "sent" || test.state === "failed" ? (
-            <span
-              className="block text-[12px] mt-0.5"
-              style={{ color: test.state === "sent" ? "var(--good)" : "var(--critical)" }}
-            >
-              {test.message}
-            </span>
-          ) : null}
-        </span>
-        <button
-          type="button"
-          onClick={sendTest}
-          disabled={test.state === "sending"}
-          className="text-[12.5px] font-semibold px-3 py-1.5 rounded-[8px]"
-          style={{ border: "1px solid var(--line-strong)", color: "var(--ink)" }}
-        >
-          {test.state === "sending" ? "Sending…" : "Send me a test notification"}
-        </button>
       </div>
     );
   }

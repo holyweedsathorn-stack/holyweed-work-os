@@ -11,6 +11,8 @@ const BUCKET = "received-items";
 export type ItemReportType = "received" | "low_stock";
 
 export type Result = { ok: true } | { ok: false; error: string };
+/** On success, the report text staff share to the LINE group with the photo. */
+export type LogResult = { ok: true; shareText: string } | { ok: false; error: string };
 
 /**
  * Staff log a photo during their shift — either something that arrived (a
@@ -22,7 +24,7 @@ export type Result = { ok: true } | { ok: false; error: string };
  * maintenance flow, rather than a staff-write RLS policy — simpler to get
  * right for a private Storage upload.
  */
-export async function logReceivedItem(formData: FormData): Promise<Result> {
+export async function logReceivedItem(formData: FormData): Promise<LogResult> {
   const guard = await requireEmployee("clock.logReceivedItem");
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -83,8 +85,26 @@ export async function logReceivedItem(formData: FormData): Promise<Result> {
     link: "/received-items",
   });
 
+  const { data: branch } = await admin.from("branches").select("name").eq("id", branchId).maybeSingle();
+  const when = new Date().toLocaleString("en-GB", {
+    timeZone: "Asia/Bangkok",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const shareText = [
+    type === "low_stock" ? "⚠️ Low stock" : "📦 Received",
+    `${branch?.name ?? ""} · ${when}`,
+    `By ${guard.fullName}`,
+    note ?? "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   revalidatePath("/clock");
-  return { ok: true };
+  revalidatePath("/received-items");
+  return { ok: true, shareText };
 }
 
 const LIST_BUCKET = "received-items";
@@ -210,11 +230,15 @@ export async function listReceivedItemsForStaff(): Promise<StaffReceivedItem[] |
 
   const branchById = new Map((branches ?? []).map((b) => [b.id as string, b.name as string]));
 
-  const items = await Promise.all(
-    rows.map(async (row): Promise<StaffReceivedItem> => {
-      const { data: signed } = await admin.storage
-        .from(LIST_BUCKET)
-        .createSignedUrl(row.storage_path as string, LIST_SIGNED_URL_TTL);
+  // Photos are deleted after a few days (they live in LINE), so only sign
+  // the ones still stored, in one call.
+  const paths = rows.map((r) => r.storage_path as string | null).filter((p): p is string => !!p);
+  const { data: signedRows } = paths.length
+    ? await admin.storage.from(LIST_BUCKET).createSignedUrls(paths, LIST_SIGNED_URL_TTL)
+    : { data: [] as { path: string | null; signedUrl: string | null }[] };
+  const urlByPath = new Map((signedRows ?? []).map((x) => [x.path as string, x.signedUrl as string | null]));
+
+  const items = rows.map((row): StaffReceivedItem => {
       return {
         id: row.id as string,
         type: (row.type as ItemReportType) ?? "received",
@@ -222,15 +246,14 @@ export async function listReceivedItemsForStaff(): Promise<StaffReceivedItem[] |
         branchName: branchById.get(row.branch_id as string) ?? "—",
         note: row.note as string | null,
         createdAt: row.created_at as string,
-        photoUrl: signed?.signedUrl ?? null,
+        photoUrl: row.storage_path ? urlByPath.get(row.storage_path as string) ?? null : null,
         reply: row.reply as string | null,
         replyByName: row.reply_by_name as string | null,
         replyAt: row.reply_at as string | null,
         resolvedAt: row.resolved_at as string | null,
         resolvedByName: row.resolved_by_name as string | null,
       };
-    })
-  );
+  });
 
   return items;
 }

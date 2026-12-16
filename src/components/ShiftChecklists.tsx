@@ -12,6 +12,8 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { fmtTimeBKK } from "@/lib/types";
+import { shrinkPhoto } from "@/lib/shrink-photo";
+import { ShareToLine } from "@/components/ShareToLine";
 
 /**
  * The shift checklists (shop floor, toilet, hostel check-in, hostel
@@ -387,109 +389,6 @@ function ErrorBox({ children }: { children: React.ReactNode }) {
       style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
     >
       {children}
-    </div>
-  );
-}
-
-/**
- * Resize a phone photo to at most 1600px on its long side as a JPEG (~200-400
- * KB instead of 3-5 MB) before upload: faster on mobile data, cheaper to
- * store, and small enough for LINE's image preview (1 MB max). Returns null
- * if the browser can't decode it, in which case the original is sent.
- */
-async function shrinkPhoto(file: File, maxSide = 1600, quality = 0.8): Promise<Blob | null> {
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    const w = Math.round(bitmap.width * scale);
-    const h = Math.round(bitmap.height * scale);
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(bitmap, 0, 0, w, h);
-    bitmap.close();
-    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * After submitting: post the photos and report to the LINE group from the
- * staff member's own LINE. Apps can't post as a personal LINE account, so
- * this opens the phone's share sheet with everything ready — pick LINE, pick
- * the group, send. The report text is also copied, because some phones only
- * pass the photos through to LINE; then it's a long-press → Paste.
- */
-function ShareToLine({ files, text, onDone }: { files: File[]; text: string; onDone: () => void }) {
-  const [status, setStatus] = useState<string | null>(null);
-  const canShareFiles =
-    files.length > 0 && typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files });
-
-  async function copyText() {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async function share() {
-    setStatus(null);
-    const copied = await copyText();
-    try {
-      await navigator.share({ files, text });
-      setStatus(copied ? "Shared. If the report text didn't come through, paste it in the chat." : "Shared.");
-    } catch (e) {
-      if ((e as Error)?.name !== "AbortError") setStatus("Couldn't open sharing — post the photos in LINE yourself.");
-    }
-  }
-
-  async function lineTextOnly() {
-    await copyText();
-    window.location.href = `https://line.me/R/share?text=${encodeURIComponent(text)}`;
-  }
-
-  return (
-    <div className="card flex flex-col gap-3 text-[13px]">
-      <div className="font-semibold" style={{ color: "var(--accent)" }}>
-        Submitted ✅ Now send it to the LINE report group.
-      </div>
-      <pre className="whitespace-pre-wrap text-[12px] rounded-[9px] p-2.5 m-0" style={{ background: "var(--surface-2)", fontFamily: "inherit" }}>
-        {text}
-      </pre>
-      {canShareFiles ? (
-        <button
-          type="button"
-          onClick={share}
-          className="w-full rounded-[10px] text-[13.5px] font-bold text-white"
-          style={{ background: "#06C755", minHeight: 46 }}
-        >
-          Share {files.length} photo{files.length === 1 ? "" : "s"} + report to LINE
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={lineTextOnly}
-          className="w-full rounded-[10px] text-[13.5px] font-bold text-white"
-          style={{ background: "#06C755", minHeight: 46 }}
-        >
-          Open LINE with the report (then attach the photos)
-        </button>
-      )}
-      <p className="text-[11.5px] text-inkMuted m-0">Choose LINE, then your report group, then Send.</p>
-      {status && <p className="text-[12px] text-inkSecondary m-0">{status}</p>}
-      <button
-        type="button"
-        onClick={onDone}
-        className="w-full rounded-[10px] text-[13px] font-semibold border"
-        style={{ borderColor: "var(--line-strong)", minHeight: 42 }}
-      >
-        Done
-      </button>
     </div>
   );
 }
