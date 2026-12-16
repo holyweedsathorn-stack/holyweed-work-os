@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { requireManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { computeChecklistKpi, type EmployeeKpi, type RosteredShift, type SubmissionLite } from "@/lib/checklist-kpi";
@@ -202,4 +203,50 @@ export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checkl
       checklists,
     }),
   };
+}
+
+export type ResetResult = { ok: true; removed: number } | { ok: false; error: string };
+
+async function deleteSubmissions(orgId: string, rows: { id: string; photo_path: string | null }[]): Promise<ResetResult> {
+  if (rows.length === 0) return { ok: true, removed: 0 };
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("shift_checklist_submissions")
+    .delete()
+    .eq("org_id", orgId)
+    .in("id", rows.map((r) => r.id));
+  if (error) return { ok: false, error: error.message };
+  const paths = rows.map((r) => r.photo_path).filter((p): p is string => !!p);
+  if (paths.length > 0) await admin.storage.from("checklist-photos").remove(paths);
+  revalidatePath("/checklists");
+  revalidatePath("/tasks");
+  revalidatePath("/clock");
+  return { ok: true, removed: rows.length };
+}
+
+/** Undo one submission (and delete its photo), so the shift can submit that checklist again. Managers only. */
+export async function resetChecklistSubmission(id: string): Promise<ResetResult> {
+  const guard = await requireManager("checklists.resetOne");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("shift_checklist_submissions")
+    .select("id, photo_path")
+    .eq("org_id", guard.orgId)
+    .eq("id", id);
+  return deleteSubmissions(guard.orgId, (data ?? []) as any);
+}
+
+/** For testing: undo every submission from the last 24 hours. Managers only. */
+export async function resetRecentChecklistSubmissions(): Promise<ResetResult> {
+  const guard = await requireManager("checklists.resetRecent");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("shift_checklist_submissions")
+    .select("id, photo_path")
+    .eq("org_id", guard.orgId)
+    .gte("submitted_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+  if (error) return { ok: false, error: error.message };
+  return deleteSubmissions(guard.orgId, (data ?? []) as any);
 }
