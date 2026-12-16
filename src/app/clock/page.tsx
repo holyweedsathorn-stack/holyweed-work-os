@@ -9,7 +9,7 @@ import { PmsFrontDesk } from "@/components/PmsFrontDesk";
 import { HostelStaysFeed } from "@/components/HostelStaysFeed";
 import { BistroSalesForm } from "@/components/BistroSalesForm";
 import { BistroSalesFeed } from "@/components/BistroSalesFeed";
-import { CollapsibleSection } from "@/components/CollapsibleSection";
+import { StaffTabBar, STAFF_TABS, type StaffTab } from "@/components/StaffTabBar";
 import { CurrencyRates } from "@/components/CurrencyRates";
 import { CurrencyLogFeed } from "@/components/CurrencyLogFeed";
 import { MaintenanceJobs } from "@/components/MaintenanceJobs";
@@ -44,7 +44,13 @@ function bangkokToday() {
  * doing this shift. Deliberately one mobile-sized column — this is opened
  * on a phone, one-handed, during a shift.
  */
-export default async function ClockPage() {
+export default async function ClockPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const sp = await searchParams;
+  const tab: StaffTab = STAFF_TABS.includes(sp.tab as StaffTab) ? (sp.tab as StaffTab) : "shift";
   const supabase = await createClient();
   const {
     data: { user },
@@ -154,9 +160,18 @@ export default async function ClockPage() {
     due: p.due_date ? fmtDateBKK(p.due_date) : null,
   }));
 
+  const checklistsDue =
+    !!open && !("error" in shiftChecklists) && shiftChecklists.checklists.some((c) => !c.submission);
+  const sectionTitle = (title: string, sub?: string) => (
+    <div className="px-1">
+      <h2 className="font-display text-[17px] font-semibold m-0">{title}</h2>
+      {sub && <p className="text-[12px] text-inkMuted m-0 mt-0.5">{sub}</p>}
+    </div>
+  );
+
   return (
-    <div className="min-h-screen flex justify-center px-4 py-8" style={{ background: "var(--bg)" }}>
-      <ChatWidget currentUserName={employee?.full_name ?? me.full_name} />
+    <div className="min-h-screen flex justify-center px-4 pt-8" style={{ background: "var(--bg)", paddingBottom: 96 }}>
+      <ChatWidget currentUserName={employee?.full_name ?? me.full_name} minBottom={76} />
       <div className="w-full max-w-sm flex flex-col gap-5">
         <div className="flex items-center gap-3">
           <div
@@ -181,98 +196,114 @@ export default async function ClockPage() {
           </form>
         </div>
 
-        <div className="card flex flex-col items-center gap-4 py-8">
-          <ClockButton isOpen={!!open} clockInAt={open?.clock_in ?? null} />
-          {open && <p className="text-[12px] text-inkMuted">Started at {fmtTimeBKK(open.clock_in)}</p>}
-        </div>
-
-        <InstallPrompt />
-        <EnableNotifications />
-
-        {me.is_maintenance ? (
-          <MaintenanceJobs />
-        ) : (
+        {tab === "shift" && (
           <>
-            <CurrencyRates />
-            <CurrencyLogFeed />
+            <div className="card flex flex-col items-center gap-4 py-8">
+              <ClockButton isOpen={!!open} clockInAt={open?.clock_in ?? null} />
+              {open && <p className="text-[12px] text-inkMuted">Started at {fmtTimeBKK(open.clock_in)}</p>}
+            </div>
+
+            <InstallPrompt />
+            <EnableNotifications />
+
+            {/* Tasks only appear once they're actually on shift — otherwise the
+                screen nags people about work on their day off. */}
+            {open ? (
+              <StaffTasks
+                tasks={tasks}
+                projects={projects}
+                hideEmptyMessage={
+                  !("error" in shiftChecklists) && shiftChecklists.checklists.some((c) => !c.submission)
+                }
+              />
+            ) : (
+              (tasks.length > 0 || projects.length > 0) && (
+                <div className="card">
+                  <p className="text-[13px] text-inkMuted">
+                    Clock in to see your tasks for the shift.
+                  </p>
+                </div>
+              )
+            )}
+
+            {open && !("error" in shiftChecklists) && <ShiftChecklists data={shiftChecklists} />}
           </>
         )}
 
-        {/* Tasks only appear once they're actually on shift — otherwise the
-            screen nags people about work on their day off. */}
-        {open ? (
-          <StaffTasks
-            tasks={tasks}
-            projects={projects}
-            hideEmptyMessage={
-              !("error" in shiftChecklists) && shiftChecklists.checklists.some((c) => !c.submission)
-            }
-          />
-        ) : (
-          (tasks.length > 0 || projects.length > 0) && (
+        {tab === "schedule" && (
+          <>
+            {sectionTitle("Your schedule", "Next 7 days")}
+            <MyShifts
+              shifts={myShifts.filter((s) => s.shift_date >= today)}
+              types={shiftTypes}
+              branches={(branchRows ?? []) as any}
+              today={today}
+            />
             <div className="card">
-              <p className="text-[13px] text-inkMuted">
-                Clock in to see your tasks for the shift.
-              </p>
+              <div className="flex items-baseline justify-between mb-3">
+                <h2 className="font-display text-[15px] font-semibold">Recent shifts</h2>
+                <span className="text-[12px] text-inkMuted">{fmtDuration(weekMs)} this week</span>
+              </div>
+              {past.length === 0 ? (
+                <p className="text-[13px] text-inkMuted">No completed shifts yet.</p>
+              ) : (
+                <div className="flex flex-col">
+                  {past.map((e) => (
+                    <div
+                      key={e.id}
+                      className="flex items-center justify-between py-2.5 text-[13px]"
+                      style={{ borderTop: "1px solid var(--line)" }}
+                    >
+                      <span className="text-inkSecondary">{fmtDateBKK(e.clock_in)}</span>
+                      <span className="text-inkMuted text-[12px]">
+                        {fmtTimeBKK(e.clock_in)} – {e.clock_out ? fmtTimeBKK(e.clock_out) : "—"}
+                      </span>
+                      <span className="num font-semibold">{fmtDuration(entryDurationMs(e))}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          )
+
+            <RequestForm mine={myApprovals ?? []} />
+          </>
         )}
 
-        {open && !("error" in shiftChecklists) && <ShiftChecklists data={shiftChecklists} />}
-
-        <CollapsibleSection title="Your schedule" subtitle="Next 7 days">
-          <MyShifts
-            shifts={myShifts.filter((s) => s.shift_date >= today)}
-            types={shiftTypes}
-            branches={(branchRows ?? []) as any}
-            today={today}
-          />
-        </CollapsibleSection>
-
-        <RequestForm mine={myApprovals ?? []} />
-
-        <ReceivedItemForm />
-
-        <CollapsibleSection title="Received & low stock" subtitle="Photo history, all branches">
-          <ReceivedItemsFeed />
-        </CollapsibleSection>
-
-        <CollapsibleSection title="Hostel" subtitle="Guest check-in & log">
-          <PmsFrontDesk />
-          <HostelStaysFeed />
-        </CollapsibleSection>
-
-        <CollapsibleSection title="Bistro" subtitle="End-of-day sales">
-          <BistroSalesForm />
-          <BistroSalesFeed />
-        </CollapsibleSection>
-
-        <div className="card">
-          <div className="flex items-baseline justify-between mb-3">
-            <h2 className="font-display text-[15px] font-semibold">Recent shifts</h2>
-            <span className="text-[12px] text-inkMuted">{fmtDuration(weekMs)} this week</span>
-          </div>
-          {past.length === 0 ? (
-            <p className="text-[13px] text-inkMuted">No completed shifts yet.</p>
+        {tab === "currency" &&
+          (me.is_maintenance ? (
+            <MaintenanceJobs />
           ) : (
-            <div className="flex flex-col">
-              {past.map((e) => (
-                <div
-                  key={e.id}
-                  className="flex items-center justify-between py-2.5 text-[13px]"
-                  style={{ borderTop: "1px solid var(--line)" }}
-                >
-                  <span className="text-inkSecondary">{fmtDateBKK(e.clock_in)}</span>
-                  <span className="text-inkMuted text-[12px]">
-                    {fmtTimeBKK(e.clock_in)} – {e.clock_out ? fmtTimeBKK(e.clock_out) : "—"}
-                  </span>
-                  <span className="num font-semibold">{fmtDuration(entryDurationMs(e))}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+            <>
+              <CurrencyRates />
+              <CurrencyLogFeed />
+            </>
+          ))}
+
+        {tab === "stock" && (
+          <>
+            <ReceivedItemForm />
+            {sectionTitle("Received & low stock", "Photo history, all branches")}
+            <ReceivedItemsFeed />
+          </>
+        )}
+
+        {tab === "hostel" && (
+          <>
+            {sectionTitle("Hostel", "Guest check-in & log")}
+            <PmsFrontDesk />
+            <HostelStaysFeed />
+          </>
+        )}
+
+        {tab === "bistro" && (
+          <>
+            {sectionTitle("Bistro", "End-of-day sales")}
+            <BistroSalesForm />
+            <BistroSalesFeed />
+          </>
+        )}
       </div>
+      <StaffTabBar active={tab} isMaintenance={!!me.is_maintenance} shiftBadge={checklistsDue} />
     </div>
   );
 }

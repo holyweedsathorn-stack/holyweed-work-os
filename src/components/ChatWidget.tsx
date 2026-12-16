@@ -76,8 +76,15 @@ function renderBody(text: string, team: string[]): React.ReactNode {
  * which would re-fetch the whole page underneath it just to catch up on
  * messages.
  */
-export function ChatWidget({ currentUserName }: { currentUserName: string }) {
-  const [pos, setPos] = useState<Pos>({ right: 20, bottom: 20 });
+export function ChatWidget({
+  currentUserName,
+  minBottom = 8,
+}: {
+  currentUserName: string;
+  /** Keep the bubble at least this far from the bottom, e.g. above a bottom menu bar. */
+  minBottom?: number;
+}) {
+  const [pos, setPos] = useState<Pos>({ right: 20, bottom: Math.max(20, minBottom) });
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [team, setTeam] = useState<string[]>([]);
@@ -100,7 +107,8 @@ export function ChatWidget({ currentUserName }: { currentUserName: string }) {
   const mounted = useRef(true);
 
   useEffect(() => {
-    setPos(loadPos());
+    const saved = loadPos();
+    setPos({ ...saved, bottom: Math.max(minBottom, saved.bottom) });
     listChatTeamNames().then((names) => mounted.current && setTeam(names));
   }, []);
 
@@ -150,7 +158,7 @@ export function ChatWidget({ currentUserName }: { currentUserName: string }) {
   function clamp(p: Pos): Pos {
     return {
       right: Math.max(8, Math.min(window.innerWidth - BUBBLE - 8, p.right)),
-      bottom: Math.max(8, Math.min(window.innerHeight - BUBBLE - 8, p.bottom)),
+      bottom: Math.max(minBottom, Math.min(window.innerHeight - BUBBLE - 8, p.bottom)),
     };
   }
 
