@@ -1,4 +1,4 @@
-# Clock-in / clock-out reminders.
+# Clock-in / clock-out reminders, and the daily / weekly / monthly reports.
 #
 # Vercel Hobby only runs its own crons once a day, so GitHub runs this one
 # every 5 minutes instead. It just calls the app; all the logic (and the
@@ -26,7 +26,7 @@ concurrency:
 jobs:
   remind:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - name: Send due reminders
         env:
@@ -35,3 +35,13 @@ jobs:
           curl --fail-with-body -sS --max-time 60 \
             -H "Authorization: Bearer $CRON_SECRET" \
             https://holyweed-work-os.vercel.app/api/cron/shift-reminders
+      # Daily / weekly / monthly reports to owners and managers. The route
+      # only sends between 08:00 and 11:00 Bangkok, once per report.
+      - name: Send due reports
+        if: always()
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body -sS --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://holyweed-work-os.vercel.app/api/cron/reports
