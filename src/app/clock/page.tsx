@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { ClockButton } from "@/components/ClockButton";
@@ -214,6 +215,16 @@ export default async function ClockPage({
               {branch?.name ? ` · ${branch.name}` : ""}
             </div>
           </div>
+          {/* Managers who also work shifts get back to the management pages here. */}
+          {(me.role === "manager" || me.role === "owner") && (
+            <Link
+              href="/dashboard"
+              className="text-[12px] font-semibold rounded-full px-3 py-1.5 flex-none"
+              style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+            >
+              Management
+            </Link>
+          )}
           <form action={signOut}>
             <button type="submit" className="text-[12px] text-inkMuted underline">
               Sign out

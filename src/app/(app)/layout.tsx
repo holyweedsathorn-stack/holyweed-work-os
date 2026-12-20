@@ -34,7 +34,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           />
         }
       >
-        <Sidebar userName={appUser?.full_name ?? user.email ?? "Owner"} userRole={appUser?.role ?? "owner"} />
+        <Sidebar userName={appUser?.full_name ?? user.email ?? "Owner"} userRole={appUser?.role ?? "owner"}
+          hasShift={!!appUser?.employee_id}
+        />
       </Suspense>
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden print:overflow-visible print:h-auto print:block">
         {children}

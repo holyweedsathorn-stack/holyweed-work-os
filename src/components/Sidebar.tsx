@@ -38,6 +38,7 @@ const NAV_ITEMS: NavEntry[] = [
       { href: "/shop", label: "Shop dashboard", icon: "chart" },
       { href: "/report", label: "Monthly report", icon: "report" },
       { href: "/currency-log", label: "Currency Log", icon: "exchange" },
+      { href: "/expenses", label: "Expenses", icon: "receipt" },
       { href: "/import", label: "Import sales", icon: "upload" },
       { href: "/reconciliation", label: "Reconciliation", icon: "scale" },
     ],
@@ -73,7 +74,16 @@ function isActive(pathname: string, href: string) {
  * 390px phone is most of the screen. The drawer closes on navigation — on a
  * phone the whole point of tapping a link is to see the page behind the menu.
  */
-export function Sidebar({ userName, userRole }: { userName: string; userRole: string }) {
+export function Sidebar({
+  userName,
+  userRole,
+  hasShift = false,
+}: {
+  userName: string;
+  userRole: string;
+  /** A manager who also works shifts: show a link to their clock screen. */
+  hasShift?: boolean;
+}) {
   const pathname = usePathname();
   const params = useSearchParams();
   const qs = params.toString();
@@ -225,8 +235,19 @@ export function Sidebar({ userName, userRole }: { userName: string; userRole: st
         })}
       </nav>
 
+      {hasShift && (
+        <Link
+          href="/clock"
+          className="mt-auto mb-2 flex items-center gap-2.5 rounded-[9px] px-3 py-2.5 text-[13.5px] font-semibold"
+          style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+        >
+          <Icon name="clock" className="w-[17px] h-[17px] flex-none" />
+          <span>My shift (clock in / out)</span>
+        </Link>
+      )}
+
       <div
-        className="mt-auto pt-3.5 flex items-center gap-2.5"
+        className={`${hasShift ? "" : "mt-auto "}pt-3.5 flex items-center gap-2.5`}
         style={{ borderTop: "1px solid var(--line)" }}
       >
         <div

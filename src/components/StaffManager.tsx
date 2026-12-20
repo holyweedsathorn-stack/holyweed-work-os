@@ -8,6 +8,7 @@ import {
   inviteStaff,
   invitePartner,
   setStaffActive,
+  setAppAccess,
   deleteStaff,
 } from "@/app/(app)/team/actions";
 import type { Branch, Employee } from "@/lib/types";
@@ -277,9 +278,12 @@ export function StaffManager({
   branches,
   employees,
   withHours,
+  access,
 }: {
   branches: Branch[];
   employees: Employee[];
+  /** Login role per employee id ("staff" | "manager" | "owner"); missing = no login yet. */
+  access?: Record<string, string>;
   /** Employee ids with at least one recorded shift — these cannot be deleted. */
   withHours?: string[];
 }) {
@@ -419,6 +423,37 @@ export function StaffManager({
                     {e.active === false ? " · archived" : ""}
                   </span>
                   {e.phone && <span className="text-inkMuted">{e.phone}</span>}
+
+                  {/* App access: staff see only the clock screen; managers
+                      also get the management pages and still clock in. */}
+                  {access?.[e.id] === "owner" ? (
+                    <span className="chip flex-none" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
+                      Owner
+                    </span>
+                  ) : access?.[e.id] ? (
+                    <label className="flex items-center gap-1.5 flex-none text-inkMuted">
+                      App access
+                      <select
+                        value={access[e.id] === "manager" ? "manager" : "staff"}
+                        disabled={pending}
+                        onChange={(ev) => {
+                          const next = ev.target.value as "staff" | "manager";
+                          const msg =
+                            next === "manager"
+                              ? `Give ${e.full_name} manager access? They'll see the management pages (sales, expenses, team, reports) and can change things there. They still clock in for their shifts.`
+                              : `Change ${e.full_name} to staff? They'll only see the clock screen.`;
+                          if (confirm(msg)) run(() => setAppAccess(e.id, next), undefined, e.id);
+                        }}
+                        className="rounded-[7px] border px-2 font-semibold text-ink"
+                        style={{ borderColor: "var(--line-strong)", minHeight: 40, background: "var(--surface)" }}
+                      >
+                        <option value="staff">Staff</option>
+                        <option value="manager">Manager</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <span className="text-inkMuted flex-none">No login yet</span>
+                  )}
 
                   <button onClick={() => setMode(e.id)} disabled={pending} className={btn} style={btnStyle}>
                     Edit
