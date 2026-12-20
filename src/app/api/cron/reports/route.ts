@@ -14,7 +14,8 @@ import {
 /**
  * Push the daily, weekly and monthly reports to owners and managers.
  *
- * Called every 5 minutes by .github/workflows/shift-reminders.yml. Sends
+ * Called by Vercel cron (vercel.json), with .github/workflows/shift-reminders.yml
+ * as a backup. Sends
  * only from 08:00 to 10:59 Bangkok (overnight Silom sync and the staff
  * end-of-day log are in by then; the window survives a late scheduler):
  *   every day   yesterday's daily report

@@ -14,8 +14,8 @@ import {
 /**
  * Clock-in / clock-out reminders, pushed to staff phones.
  *
- * Called every 5 minutes by .github/workflows/shift-reminders.yml (Vercel
- * Hobby crons only run once a day). Each reminder carries a dedupe key, so
+ * Called every 5 minutes by Vercel cron (vercel.json), with
+ * .github/workflows/shift-reminders.yml as a backup. Each reminder carries a dedupe key, so
  * however often this runs, a person gets each reminder at most once:
  *
  *   shift:<shift id>:start   "your shift starts soon, remember to clock in"
