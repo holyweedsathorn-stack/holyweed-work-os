@@ -40,6 +40,8 @@ const PATHS: Record<string, string> = {
     '<path d="M3.5 19v-9a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 16h17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.5 19v2M20.5 19v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="5.5" y="9.5" width="6" height="3.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   dots:
     '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
+  receipt:
+    '<path d="M6 3.5h12v17l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3-2 1.3v-17Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8h6M9 11.5h6M9 15h3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
   scale:
     '<path d="M12 3v17M8 20h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 5.5L5 8M12 5.5l7 2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2.5 9.5L5 8l2.5 1.5a2.5 2.5 0 0 1-5 0Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M16.5 9.5L19 8l2.5 1.5a2.5 2.5 0 0 1-5 0Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
 };

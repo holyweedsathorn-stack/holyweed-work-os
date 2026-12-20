@@ -100,12 +100,14 @@ export async function POST(req: NextRequest) {
     });
   });
 
-  // Everything the app has for this branch.
+  // Everything staff have logged for this branch.
   const { data: existingRows, error: loadError } = await admin
     .from("expense_entries")
     .select("id, expense_date, category, amount, description, logged_by_name, receipt_path, source, sheet_synced_at")
     .eq("org_id", branch.org_id)
-    .eq("branch_id", branch.id);
+    .eq("branch_id", branch.id)
+    // Management expenses stay off the shops' sheets.
+    .is("logged_by_user", null);
   if (loadError) return NextResponse.json({ ok: false, error: loadError.message }, { status: 500 });
   const existing = new Map((existingRows ?? []).map((e: any) => [String(e.id).toLowerCase(), e]));
 
