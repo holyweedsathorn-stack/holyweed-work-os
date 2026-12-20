@@ -13,6 +13,7 @@ import {
 } from "@/lib/shifts";
 import { ON_TIME_GRACE_MINUTES } from "@/lib/checklist-kpi";
 import { checkTaskPhoto, toImage, MAX_AI_REJECTS, type PhotoVerdict } from "@/lib/photo-check";
+import { referencePathFor, shopAiBlocks } from "@/lib/reference-photo";
 
 export type Result = { ok: true } | { ok: false; error: string };
 /** On success, the report text staff share to the LINE group with the photo. */
@@ -253,11 +254,14 @@ export async function checkChecklistPhoto(checklistId: string, itemId: string, p
   }
   if (!item) return { ok: false, error: "That task no longer exists — reload the page." };
 
+  const [refPath, { data: shop }, blocks] = await Promise.all([
+    referencePathFor(admin, guard.orgId, itemId, current.shift.branch_id, item.reference_photo_path),
+    admin.from("branches").select("name").eq("id", current.shift.branch_id).maybeSingle(),
+    shopAiBlocks(admin, current.shift.branch_id),
+  ]);
   const [{ data: photoBlob }, ref] = await Promise.all([
     admin.storage.from(PHOTO_BUCKET).download(path),
-    item.reference_photo_path
-      ? admin.storage.from(PHOTO_BUCKET).download(item.reference_photo_path)
-      : Promise.resolve({ data: null }),
+    refPath ? admin.storage.from(PHOTO_BUCKET).download(refPath) : Promise.resolve({ data: null }),
   ]);
   const photo = await toImage(photoBlob);
   const verdict: PhotoVerdict = photo
@@ -267,6 +271,7 @@ export async function checkChecklistPhoto(checklistId: string, itemId: string, p
         standard: item.standard,
         photo,
         reference: await toImage(ref.data ?? null),
+        shop: (shop?.name as string | undefined) ?? null,
       })
     : { verdict: "unchecked", reason: "Couldn't read the photo." };
 
@@ -283,6 +288,11 @@ export async function checkChecklistPhoto(checklistId: string, itemId: string, p
     return { ok: true, verdict: "unchecked", reason: verdict.reason, rejects: 0, canSendAnyway: true };
   }
 
+  // "Flag only" shop: the photo is used; a doubtful one is flagged for a
+  // manager when the checklist is submitted.
+  if (!blocks && verdict.verdict === "mismatch") {
+    return { ok: true, verdict: "unchecked", reason: "Saved. A manager will check this photo.", rejects: 0, canSendAnyway: true };
+  }
   const rejects = verdict.verdict === "mismatch" ? await rejectCount(guard.orgId, guard.employeeId, itemId) : 0;
   return { ok: true, verdict: verdict.verdict, reason: verdict.reason, rejects, canSendAnyway: rejects >= MAX_AI_REJECTS };
 }
@@ -378,11 +388,12 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
       .select("photo_path, item_id, verdict, reason")
       .eq("org_id", guard.orgId)
       .in("photo_path", Object.values(photos));
+    const blocks = await shopAiBlocks(admin, shift.branch_id);
     if (!checkErr) {
       const titleOf = new Map((items ?? []).map((i: any) => [i.id as string, i.title as string]));
       for (const c of (checks ?? []) as { photo_path: string; item_id: string; verdict: string; reason: string | null }[]) {
         if (c.verdict !== "mismatch") continue;
-        const tries = await rejectCount(guard.orgId, guard.employeeId, c.item_id);
+        const tries = blocks ? await rejectCount(guard.orgId, guard.employeeId, c.item_id) : MAX_AI_REJECTS;
         if (tries < MAX_AI_REJECTS) {
           return {
             ok: false,

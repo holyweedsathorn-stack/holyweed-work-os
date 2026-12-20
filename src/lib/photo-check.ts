@@ -31,7 +31,9 @@ const SYSTEM = `You check photos that staff of a cannabis shop and hostel in Ban
 
 Decide whether the STAFF PHOTO shows the thing the task is about. Be practical, not picky:
 - Accept it when the task's subject is clearly in view, even if the photo is a bit dark, blurry, or from a slightly different angle.
-- When a REFERENCE PHOTO is given, it shows what the manager wants to see and from where. Accept the staff photo when it shows the same object or area from a broadly similar viewpoint. Reject it when it shows a different object or area, or only a tiny corner of it.
+- Task names often list several things ("glass doors, windows & entrance mat"). Accept a photo that clearly shows the main area the task covers, even if not every listed item is in it.
+- The shops are laid out differently: one shop's "entrance glass" may be a big glass shop front or window rather than a glass door, and not every shop has every item the task mentions. Judge whether the photo shows that area of THIS shop, not whether it looks like a typical shop.
+- When a REFERENCE PHOTO is given, it was taken at the same shop and shows what the manager wants to see and from where. Accept the staff photo when it shows the same object or area from a broadly similar viewpoint. Reject it when it shows a different object or area, or only a tiny corner of it.
 - Reject photos of something unrelated (a different room or object, a floor when the task is the toilet bowl, a screenshot, a selfie, a black or blank image).
 - You are not judging how clean it is, only whether the photo shows the right thing.
 
@@ -55,6 +57,8 @@ export async function checkTaskPhoto(input: {
   standard: string | null;
   photo: Img;
   reference: Img | null;
+  /** The shop the photo was taken at, e.g. "Sukhumvit 22". */
+  shop?: string | null;
 }): Promise<PhotoVerdict> {
   if (!process.env.ANTHROPIC_API_KEY) return { verdict: "unchecked", reason: "AI check not set up." };
 
@@ -68,6 +72,7 @@ export async function checkTaskPhoto(input: {
   content.push({
     type: "text",
     text: [
+      input.shop ? `Shop: ${input.shop}` : "",
       `Checklist section: ${input.section}`,
       `Task: ${input.task}`,
       input.standard ? `Standard: ${input.standard}` : "",
