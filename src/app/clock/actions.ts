@@ -45,12 +45,15 @@ async function branchGeo(
  * at Sathorn on Monday and Sukhumvit 22 on Wednesday. Measuring their
  * clock-in against their home branch would refuse them at the shop they were
  * rostered to. Falls back to the home branch when nobody is rostered, and
- * when the roster tables predate migration 0014.
+ * when the roster tables predate migration 0014 — except for someone who
+ * works at both shops: unrostered, they're at whichever shop the phone is
+ * nearest to.
  */
 async function workingBranch(
   supabase: Awaited<ReturnType<typeof createClient>>,
   employeeId: string,
-  fallback: string
+  fallback: string,
+  fix: Fix | null = null
 ): Promise<string> {
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" });
   const today = fmt.format(new Date());
@@ -65,13 +68,44 @@ async function workingBranch(
     supabase.from("shift_types").select("*"),
   ]);
 
-  if (shiftErr || typeErr) return fallback;
+  const live =
+    shiftErr || typeErr
+      ? null
+      : activeShift(
+          (shifts ?? []) as { shift_date: string; shift_type: ShiftCode; branch_id: string }[],
+          (types ?? []) as ShiftType[]
+        );
+  if (live) return live.branch_id;
 
-  const live = activeShift(
-    (shifts ?? []) as { shift_date: string; shift_type: ShiftCode; branch_id: string }[],
-    (types ?? []) as ShiftType[]
-  );
-  return live?.branch_id ?? fallback;
+  return (await nearestShopIfBoth(supabase, employeeId, fix)) ?? fallback;
+}
+
+/**
+ * For someone marked "Both shops" (migration 55), the shop with coordinates
+ * nearest to the phone's fix. Null when they aren't, there's no fix, or no
+ * shop has coordinates — the caller then uses the home shop.
+ */
+async function nearestShopIfBoth(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  employeeId: string,
+  fix: Fix | null
+): Promise<string | null> {
+  if (!fix) return null;
+  const { data: emp, error } = await supabase
+    .from("employees")
+    .select("works_both_shops")
+    .eq("id", employeeId)
+    .maybeSingle();
+  if (error || !emp?.works_both_shops) return null;
+
+  const { data: shops } = await supabase.from("branches").select("id, lat, lng");
+  let best: { id: string; d: number } | null = null;
+  for (const b of (shops ?? []) as { id: string; lat: number | null; lng: number | null }[]) {
+    if (b.lat == null || b.lng == null) continue;
+    const d = distanceMetres(fix.lat, fix.lng, b.lat, b.lng);
+    if (!best || d < best.d) best = { id: b.id, d };
+  }
+  return best?.id ?? null;
 }
 
 /**
@@ -91,7 +125,7 @@ export async function clockIn(fix: Fix | null = null) {
 
   const supabase = await createClient();
   // Where they are DUE, which is not necessarily their home branch.
-  const branchId = await workingBranch(supabase, guard.employeeId, guard.branchId);
+  const branchId = await workingBranch(supabase, guard.employeeId, guard.branchId, fix);
   const geo = await branchGeo(supabase, branchId);
 
   const verdict: GeoVerdict = geo ? checkFix(geo, fix) : { ok: true, distance: null };
@@ -163,7 +197,7 @@ export async function clockOut(fix: Fix | null = null) {
 
   const { data: open } = await supabase
     .from("time_entries")
-    .select("id")
+    .select("id, branch_id")
     .eq("employee_id", guard.employeeId)
     .is("clock_out", null)
     .maybeSingle();
@@ -172,7 +206,9 @@ export async function clockOut(fix: Fix | null = null) {
 
   let outDistance: number | null = null;
   if (fix) {
-    const branchId = await workingBranch(supabase, guard.employeeId, guard.branchId);
+    // Measured from the shop they clocked in at.
+    const branchId =
+      (open.branch_id as string | null) ?? (await workingBranch(supabase, guard.employeeId, guard.branchId));
     const geo = await branchGeo(supabase, branchId);
     if (geo?.lat != null && geo.lng != null) {
       outDistance = distanceMetres(fix.lat, fix.lng, geo.lat, geo.lng);

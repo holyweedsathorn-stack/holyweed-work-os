@@ -83,6 +83,7 @@ export default async function SchedulePage({
     .filter((e) => {
       if (branch === "all") return true;
       if (branchById[e.branch_id]?.slug === branch) return true;
+      if (e.works_both_shops) return true;
       return (shifts ?? []).some(
         (s) => s.employee_id === e.id && branchById[s.branch_id]?.slug === branch
       );

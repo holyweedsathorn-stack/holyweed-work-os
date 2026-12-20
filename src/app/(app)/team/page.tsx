@@ -49,7 +49,9 @@ export default async function TeamPage({
   // Archived people stay out of the day-to-day view but keep their hours.
   const roster = (employees ?? []).filter((e) => e.active !== false);
 
-  let list = roster.filter((e) => branch === "all" || branchById[e.branch_id]?.slug === branch);
+  let list = roster.filter(
+    (e) => branch === "all" || e.works_both_shops || branchById[e.branch_id]?.slug === branch
+  );
   if (status !== "all") {
     list = list.filter((e) => (status === "on" ? openByEmployee.has(e.id) : !openByEmployee.has(e.id)));
   }
@@ -117,9 +119,15 @@ export default async function TeamPage({
                     <span className="w-1.5 h-1.5 rounded-full" style={{ background: st.fg }} />
                     {STATUS_LABEL[statusKey]}
                   </span>
-                  <span className="chip" style={{ background: `var(--${b?.slug}-soft)`, color: `var(--${b?.slug})` }}>
-                    {b?.name}
-                  </span>
+                  {e.works_both_shops && !open ? (
+                    <span className="chip" style={{ background: "var(--surface-2)", color: "var(--ink-secondary)" }}>
+                      Both shops
+                    </span>
+                  ) : (
+                    <span className="chip" style={{ background: `var(--${b?.slug}-soft)`, color: `var(--${b?.slug})` }}>
+                      {b?.name}
+                    </span>
+                  )}
                 </div>
                 <div
                   className="mt-3 text-[12.5px] rounded-[8px] px-2.5 py-2"
