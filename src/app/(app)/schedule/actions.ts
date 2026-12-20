@@ -125,9 +125,10 @@ export async function copyWeekForward(fromMonday: string): Promise<CopyResult> {
     return { ok: false, error: "There's nothing in that week to copy." };
   }
 
-  const taken = new Set(
-    (existing ?? []).map((s) => `${s.employee_id}:${s.shift_date}:${s.shift_type}`)
-  );
+  // A person-day already rostered next week is left as it is — even with a
+  // different shift. Copying only skipped the exact same shift before, so a
+  // Close copied onto a day that already had a Mid made a hidden double.
+  const taken = new Set((existing ?? []).map((s) => `${s.employee_id}:${s.shift_date}`));
 
   const rows = source
     .map((s) => ({
@@ -137,7 +138,7 @@ export async function copyWeekForward(fromMonday: string): Promise<CopyResult> {
       shift_date: addDays(s.shift_date as string, 7),
       shift_type: s.shift_type as string,
     }))
-    .filter((r) => !taken.has(`${r.employee_id}:${r.shift_date}:${r.shift_type}`));
+    .filter((r) => !taken.has(`${r.employee_id}:${r.shift_date}`));
 
   const skipped = source.length - rows.length;
   if (rows.length === 0) {
@@ -197,5 +198,31 @@ export async function setRequirement(
 
   if (error) return { ok: false, error: error.message };
   revalidatePath("/schedule");
+  return { ok: true };
+}
+
+/**
+ * Remove one shift from a person's day, leaving any other shift that day.
+ * For clearing up a double (two shifts on one day) from the Schedule page.
+ */
+export async function removeShift(employeeId: string, date: string, code: string): Promise<Result> {
+  const guard = await requireManager("schedule.removeShift", DENY);
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!ISO_DATE.test(date)) return { ok: false, error: "That isn't a valid date." };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("shifts")
+    .delete()
+    .eq("org_id", guard.orgId)
+    .eq("employee_id", employeeId)
+    .eq("shift_date", date)
+    .eq("shift_type", code);
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/schedule");
+  revalidatePath("/clock");
+  revalidatePath("/hours");
+  revalidatePath("/checklists");
   return { ok: true };
 }
