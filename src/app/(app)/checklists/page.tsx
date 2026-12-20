@@ -172,6 +172,23 @@ export default async function ChecklistsPage({
                           {r.branchName} · {SHIFT_NAME[r.shiftCode]} {r.shiftDate} · {r.byName}
                         </div>
                         {r.note && <div className="text-[12px] text-inkSecondary whitespace-pre-line">{r.note}</div>}
+                        {r.aiFlagged.length > 0 && (
+                          <div className="mt-1.5 rounded-[8px] px-2.5 py-1.5 text-[12px]" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
+                            <b className="font-semibold">AI: {r.aiFlagged.length} photo{r.aiFlagged.length === 1 ? "" : "s"} may not match — check</b>
+                            {r.aiFlagged.map((f, i) => (
+                              <div key={i} className="mt-0.5">
+                                {f.url ? (
+                                  <a href={f.url} target="_blank" rel="noreferrer" className="underline" style={{ color: "inherit" }}>
+                                    {f.task}
+                                  </a>
+                                ) : (
+                                  f.task
+                                )}
+                                : {f.reason}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {r.photoUrls.length > 1 && (
                           <div className="flex gap-1.5 mt-1.5 flex-wrap">
                             {r.photoUrls.slice(1).map((u) => (

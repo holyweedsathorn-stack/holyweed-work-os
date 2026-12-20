@@ -4,6 +4,7 @@ import { addDays } from "@/lib/types";
 import { revalidatePath } from "next/cache";
 import { requireManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkTaskPhoto, toImage } from "@/lib/photo-check";
 import { computeChecklistKpi, type ClockInLite, type EmployeeKpi, type RosteredShift, type SubmissionLite } from "@/lib/checklist-kpi";
 import type { ShiftCode, ShiftType } from "@/lib/shifts";
 
@@ -24,6 +25,8 @@ export type RecentSubmission = {
   note: string | null;
   /** Short-lived links to the photos, one per done task (empty once cleaned up). */
   photoUrls: string[];
+  /** Photos the AI rejected 3 times that were sent anyway — for a manager to check. */
+  aiFlagged: { task: string; reason: string; url: string | null }[];
 };
 
 export type ChecklistBoard =
@@ -89,13 +92,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
     await Promise.all([
       loadChecklistShifts(guard.orgId),
       admin.from("shifts").select("employee_id, branch_id, shift_date, shift_type").eq("org_id", guard.orgId).gte("shift_date", start).lt("shift_date", end),
-      admin
-        .from("shift_checklist_submissions")
-        .select("id, branch_id, checklist_id, shift_anchor_date, shift_code, submitted_by_name, ticked_item_ids, not_needed_item_ids, total_items, photo_path, item_photos, note, on_time, submitted_at")
-        .eq("org_id", guard.orgId)
-        .gte("shift_anchor_date", start)
-        .lt("shift_anchor_date", end)
-        .order("submitted_at", { ascending: false }),
+      loadSubmissions(guard.orgId, start, end),
       admin.from("shift_types").select("*").eq("org_id", guard.orgId),
       admin.from("branches").select("id, name, slug").eq("org_id", guard.orgId),
       admin.from("employees").select("id, full_name, branch_id").eq("org_id", guard.orgId),
@@ -138,6 +135,14 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
     })
     .sort((a, b) => b.score - a.score);
 
+  const flaggedIds = Array.from(
+    new Set((subRows ?? []).slice(0, 30).flatMap((s: any) => Object.keys((s.ai_flagged ?? {}) as Record<string, string>)))
+  );
+  const { data: flaggedItems } = flaggedIds.length
+    ? await admin.from("shift_checklist_items").select("id, title").in("id", flaggedIds)
+    : { data: [] as { id: string; title: string }[] };
+  const taskTitle = new Map((flaggedItems ?? []).map((i: any) => [i.id as string, i.title as string]));
+
   // Latest 30 submissions with short-lived photo links (bucket is private).
   const recent: RecentSubmission[] = await Promise.all(
     (subRows ?? []).slice(0, 30).map(async (s: any) => {
@@ -159,6 +164,11 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
         submittedAt: s.submitted_at as string,
         note: (s.note as string) ?? null,
         photoUrls: (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u),
+        aiFlagged: Object.entries((s.ai_flagged ?? {}) as Record<string, string>).map(([itemId, reason]) => {
+          const path = ((s.item_photos ?? {}) as Record<string, string>)[itemId];
+          const i = path ? paths.indexOf(path) : -1;
+          return { task: taskTitle.get(itemId) ?? "A task", reason, url: i >= 0 ? (signed ?? [])[i]?.signedUrl ?? null : null };
+        }),
       };
     })
   );
@@ -241,6 +251,24 @@ export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checkl
   };
 }
 
+/** A month's submissions; works before migration 0058 (no ai_flagged column) too. */
+async function loadSubmissions(orgId: string, start: string, end: string) {
+  const admin = createAdminClient();
+  const cols =
+    "id, branch_id, checklist_id, shift_anchor_date, shift_code, submitted_by_name, ticked_item_ids, not_needed_item_ids, total_items, photo_path, item_photos, note, on_time, submitted_at";
+  const q = (c: string) =>
+    admin
+      .from("shift_checklist_submissions")
+      .select(c)
+      .eq("org_id", orgId)
+      .gte("shift_anchor_date", start)
+      .lt("shift_anchor_date", end)
+      .order("submitted_at", { ascending: false });
+  const withAi = await q(`${cols}, ai_flagged`);
+  const res = withAi.error ? await q(cols) : withAi;
+  return { data: (res.data ?? []) as any[], error: res.error };
+}
+
 export type ResetResult = { ok: true; removed: number } | { ok: false; error: string };
 
 /** All photo paths of a submission: one per task, or the single photo of older submissions. */
@@ -301,7 +329,7 @@ export type ChecklistSetup =
       checklists: {
         id: string;
         title: string;
-        items: { id: string; section: string; title: string; shifts: ShiftCode[]; optional: boolean }[];
+        items: { id: string; section: string; title: string; shifts: ShiftCode[]; optional: boolean; referenceUrl: string | null }[];
       }[];
     }
   | { error: string };
@@ -311,15 +339,20 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
   const guard = await requireManager("checklists.setup");
   if (!guard.ok) return { error: guard.error };
   const admin = createAdminClient();
-  const [{ data: lists }, { data: items }] = await Promise.all([
+  const itemQuery = (cols: string) =>
+    admin.from("shift_checklist_items").select(cols).eq("org_id", guard.orgId).eq("active", true).order("sort_order");
+  const [{ data: lists }, withRef] = await Promise.all([
     admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
-    admin
-      .from("shift_checklist_items")
-      .select("id, checklist_id, section, title, shifts, optional, sort_order")
-      .eq("org_id", guard.orgId)
-      .eq("active", true)
-      .order("sort_order"),
+    itemQuery("id, checklist_id, section, title, shifts, optional, sort_order, reference_photo_path"),
   ]);
+  const { data: items } = withRef.error
+    ? await itemQuery("id, checklist_id, section, title, shifts, optional, sort_order")
+    : withRef;
+  const refPaths = (items ?? []).map((i: any) => i.reference_photo_path as string | null).filter((p): p is string => !!p);
+  const { data: refSigned } = refPaths.length
+    ? await admin.storage.from("checklist-photos").createSignedUrls(refPaths, 60 * 60)
+    : { data: [] as { path: string | null; signedUrl: string }[] };
+  const refUrl = new Map((refSigned ?? []).map((r) => [r.path as string, r.signedUrl]));
   return {
     checklists: (lists ?? []).map((l: any) => ({
       id: l.id as string,
@@ -332,6 +365,7 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
           title: i.title as string,
           shifts: SHIFT_CODES.filter((c) => ((i.shifts as string[]) ?? SHIFT_CODES).includes(c)),
           optional: !!i.optional,
+          referenceUrl: i.reference_photo_path ? refUrl.get(i.reference_photo_path) ?? null : null,
         })),
     })),
   };
@@ -368,4 +402,89 @@ export async function updateChecklistItem(
   revalidatePath("/tasks");
   revalidatePath("/clock");
   return { ok: true };
+}
+
+/**
+ * A one-time upload link for a task's reference photo (the angle and view
+ * managers want staff photos to match). Managers only.
+ */
+export async function prepareReferencePhoto(
+  itemId: string,
+  test = false
+): Promise<{ ok: true; path: string; token: string } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.prepareReferencePhoto");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { data: item } = await admin.from("shift_checklist_items").select("id").eq("id", itemId).eq("org_id", guard.orgId).maybeSingle();
+  if (!item) return { ok: false, error: "That task no longer exists." };
+  const path = `${guard.orgId}/${test ? "reference-test" : "reference"}/${itemId}-${crypto.randomUUID()}.jpg`;
+  const { data, error } = await admin.storage.from("checklist-photos").createSignedUploadUrl(path);
+  if (error || !data) return { ok: false, error: error?.message ?? "Couldn't prepare the upload." };
+  return { ok: true, path: data.path, token: data.token };
+}
+
+/** Save (or remove, with null) a task's reference photo. Managers only. */
+export async function setReferencePhoto(itemId: string, path: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.setReferencePhoto");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (path && !path.startsWith(`${guard.orgId}/reference/${itemId}-`)) return { ok: false, error: "That photo isn't for this task." };
+  const admin = createAdminClient();
+  const { data: item, error: readErr } = await admin
+    .from("shift_checklist_items")
+    .select("reference_photo_path")
+    .eq("id", itemId)
+    .eq("org_id", guard.orgId)
+    .maybeSingle();
+  if (readErr) {
+    return { ok: false, error: "Run migration 0058_checklist_photo_ai.sql in Supabase first, then try again." };
+  }
+  if (!item) return { ok: false, error: "That task no longer exists." };
+  const { error } = await admin.from("shift_checklist_items").update({ reference_photo_path: path }).eq("id", itemId).eq("org_id", guard.orgId);
+  if (error) return { ok: false, error: error.message };
+  const old = (item as any).reference_photo_path as string | null;
+  if (old && old !== path) await admin.storage.from("checklist-photos").remove([old]);
+  revalidatePath("/checklists");
+  return { ok: true };
+}
+
+/**
+ * Try the AI check on a photo without saving anything: how a manager sees
+ * what the AI would say about a staff photo for this task (and tunes the
+ * reference photo). The test photo is deleted afterwards. Managers only.
+ */
+export async function testTaskPhoto(
+  itemId: string,
+  path: string
+): Promise<{ ok: true; verdict: "match" | "mismatch" | "unchecked"; reason: string } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.testTaskPhoto");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!path.startsWith(`${guard.orgId}/reference-test/${itemId}-`)) return { ok: false, error: "That photo isn't for this task." };
+  const admin = createAdminClient();
+  try {
+    const { data: item } = await admin
+      .from("shift_checklist_items")
+      .select("title, section, standard, reference_photo_path")
+      .eq("id", itemId)
+      .eq("org_id", guard.orgId)
+      .maybeSingle();
+    if (!item) return { ok: false, error: "That task no longer exists." };
+    const [{ data: blob }, ref] = await Promise.all([
+      admin.storage.from("checklist-photos").download(path),
+      (item as any).reference_photo_path
+        ? admin.storage.from("checklist-photos").download((item as any).reference_photo_path)
+        : Promise.resolve({ data: null }),
+    ]);
+    const photo = await toImage(blob);
+    if (!photo) return { ok: false, error: "Couldn't read that photo." };
+    const v = await checkTaskPhoto({
+      task: (item as any).title,
+      section: (item as any).section,
+      standard: (item as any).standard,
+      photo,
+      reference: await toImage(ref.data ?? null),
+    });
+    return { ok: true, verdict: v.verdict, reason: v.reason };
+  } finally {
+    await admin.storage.from("checklist-photos").remove([path]);
+  }
 }

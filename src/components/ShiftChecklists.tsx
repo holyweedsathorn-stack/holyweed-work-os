@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  checkChecklistPhoto,
   getChecklistShare,
   prepareChecklistPhoto,
   submitShiftChecklist,
@@ -51,6 +52,10 @@ export function ShiftChecklists({ data }: { data: MyShiftChecklists }) {
 }
 
 type TaskPhoto = { path: string; file: File; preview: string };
+/** What the AI said about a task's latest photo. */
+type AiState =
+  | { state: "match" | "unchecked" | "sentAnyway"; reason: string }
+  | { state: "rejected"; reason: string; rejects: number; canSendAnyway: boolean; pending: TaskPhoto };
 
 function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const router = useRouter();
@@ -61,6 +66,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   const [tickedIds, setTickedIds] = useState<Set<string>>(new Set());
   const [photos, setPhotos] = useState<Record<string, TaskPhoto>>({});
   const [uploading, setUploading] = useState<Set<string>>(new Set());
+  const [ai, setAi] = useState<Record<string, AiState>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   // Tasks marked "Not needed this shift" (only tasks that allow it, e.g.
   // check-in when no guest arrived). They need no photo and no reason.
@@ -179,11 +185,21 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         .storage.from("checklist-photos")
         .uploadToSignedUrl(prep.path, prep.token, file, { contentType: file.type || "image/jpeg" });
       if (upErr) throw new Error(upErr.message);
-      setPhotos((prev) => {
-        if (prev[itemId]) URL.revokeObjectURL(prev[itemId].preview);
-        return { ...prev, [itemId]: { path: prep.path, file, preview: URL.createObjectURL(file) } };
-      });
-      setTicked(itemId, true);
+      const taken: TaskPhoto = { path: prep.path, file, preview: URL.createObjectURL(file) };
+
+      // AI check: does the photo show this task? A rejected photo isn't
+      // used; after 3 rejections it can be sent anyway, flagged for a manager.
+      const check = await checkChecklistPhoto(checklist.id, itemId, prep.path);
+      if (!check.ok) throw new Error(check.error);
+      if (check.verdict === "mismatch") {
+        setAi((prev) => ({
+          ...prev,
+          [itemId]: { state: "rejected", reason: check.reason, rejects: check.rejects, canSendAnyway: check.canSendAnyway, pending: taken },
+        }));
+        return;
+      }
+      setAi((prev) => ({ ...prev, [itemId]: { state: check.verdict === "match" ? "match" : "unchecked", reason: check.reason } }));
+      applyPhoto(itemId, taken);
     } catch (e) {
       setError(`Photo didn't upload: ${e instanceof Error ? e.message : "try again"}.`);
     } finally {
@@ -193,6 +209,21 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         return next;
       });
     }
+  }
+
+  function applyPhoto(itemId: string, taken: TaskPhoto) {
+    setPhotos((prev) => {
+      if (prev[itemId] && prev[itemId].preview !== taken.preview) URL.revokeObjectURL(prev[itemId].preview);
+      return { ...prev, [itemId]: taken };
+    });
+    setTicked(itemId, true);
+  }
+
+  function sendAnyway(itemId: string) {
+    const a = ai[itemId];
+    if (!a || a.state !== "rejected") return;
+    applyPhoto(itemId, a.pending);
+    setAi((prev) => ({ ...prev, [itemId]: { state: "sentAnyway", reason: a.reason } }));
   }
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -307,7 +338,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
                       opacity: busy ? 0.6 : 1,
                     }}
                   >
-                    {busy ? "Uploading…" : photo ? "Retake photo" : isTicked ? "📷 Photo needed" : "📷 Take photo"}
+                    {busy ? "Checking photo…" : photo || ai[it.id]?.state === "rejected" ? "Retake photo" : isTicked ? "📷 Photo needed" : "📷 Take photo"}
                     <input
                       type="file"
                       accept="image/*"
@@ -336,6 +367,40 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
                     </button>
                   )}
                   </div>
+                  {ai[it.id]?.state === "rejected" && (() => {
+                    const a = ai[it.id] as Extract<AiState, { state: "rejected" }>;
+                    return (
+                      <div
+                        className="mt-2 ml-[28px] rounded-[9px] px-3 py-2 text-[12.5px] flex gap-2.5 items-start"
+                        style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={a.pending.preview} alt="" className="w-10 h-10 rounded-[6px] object-cover flex-none opacity-70" />
+                        <div className="min-w-0">
+                          <b className="font-semibold">Photo not accepted.</b> {a.reason} Take a photo that shows this task.
+                          {a.canSendAnyway ? (
+                            <div className="mt-1.5">
+                              <button
+                                type="button"
+                                onClick={() => sendAnyway(it.id)}
+                                className="rounded-[8px] px-2.5 py-1 text-[12px] font-semibold"
+                                style={{ border: "1px solid var(--critical)", background: "var(--surface)" }}
+                              >
+                                Send this photo anyway — a manager will check it
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="text-[11.5px] opacity-80 mt-0.5">Try {a.rejects} of 3.</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  {ai[it.id]?.state === "sentAnyway" && photo && (
+                    <div className="mt-1.5 ml-[28px] text-[11.5px]" style={{ color: "var(--warn, var(--critical))" }}>
+                      Sent anyway — a manager will check this photo.
+                    </div>
+                  )}
                   {askReasons && !isTicked && !isSkipped && (
                     <input
                       value={reasons[it.id] ?? ""}

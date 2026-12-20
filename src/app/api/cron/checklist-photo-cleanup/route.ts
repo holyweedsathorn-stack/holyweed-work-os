@@ -44,5 +44,22 @@ export async function GET(req: NextRequest) {
     if (rmError) return NextResponse.json({ ok: false, error: rmError.message, removed }, { status: 500 });
     removed += gone?.length ?? 0;
   }
-  return NextResponse.json({ ok: true, checked: paths.length, removed });
+  // AI-checked photos (rejected ones were never submitted) and their check
+  // rows: same retention. Skipped quietly before migration 0058.
+  const { data: checks, error: checkErr } = await admin
+    .from("checklist_photo_checks")
+    .select("id, photo_path")
+    .lt("created_at", new Date(Date.now() - KEEP_DAYS * day).toISOString())
+    .limit(1000);
+  let checksRemoved = 0;
+  if (!checkErr && checks && checks.length > 0) {
+    const checkPaths = checks.map((c: any) => c.photo_path as string);
+    for (let i = 0; i < checkPaths.length; i += 500) {
+      await admin.storage.from(BUCKET).remove(checkPaths.slice(i, i + 500));
+    }
+    await admin.from("checklist_photo_checks").delete().in("id", checks.map((c: any) => c.id as string));
+    checksRemoved = checks.length;
+  }
+
+  return NextResponse.json({ ok: true, checked: paths.length, removed, checksRemoved });
 }
