@@ -104,11 +104,14 @@ export function OneOffTaskRow({ task }: { task: OneOffTask }) {
       {open && (
         <form ref={formRef} action={submitComplete} className="flex flex-col gap-2.5 mt-3">
           <label className="text-[12px] font-semibold text-inkSecondary">
-            Photo of the finished task
+            Take a photo of the finished task
+            {/* capture: opens the camera directly, so the photo is taken now
+                rather than picked from the gallery. */}
             <input
               name="photo"
               type="file"
               accept="image/*"
+              capture="environment"
               required
               className="w-full rounded-[9px] border px-3 py-2 text-[13.5px] outline-none focus:border-accent mt-1.5"
               style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
