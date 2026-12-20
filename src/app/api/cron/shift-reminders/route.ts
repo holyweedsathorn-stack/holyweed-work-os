@@ -20,6 +20,8 @@ import {
  *
  *   shift:<shift id>:start   "your shift starts soon, remember to clock in"
  *   clockout:<entry id>      "your shift ended, you're still clocked in"
+ *   shopsales:<branch>:<date> "log yesterday's sales", to whoever is still
+ *                            clocked in at that shop after midnight
  */
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +39,13 @@ const START_REMINDER_LATEST_MINUTES = 30;
 /** Remind someone still clocked in this many minutes after their shift ends. */
 const REMIND_AFTER_END_MINUTES = 15;
 
+/**
+ * Window (Bangkok minutes after midnight) for the "log yesterday's sales"
+ * reminder: 00:15 until 05:00. It goes to whoever is clocked in at the shop.
+ */
+const SALES_REMINDER_FROM_MINUTES = 15;
+const SALES_REMINDER_UNTIL_MINUTES = 5 * 60;
+
 type RosterRow = {
   id: string;
   org_id: string;
@@ -46,7 +55,13 @@ type RosterRow = {
   shift_type: ShiftCode;
 };
 
-type EntryRow = { id: string; employee_id: string; clock_in: string; clock_out: string | null };
+type EntryRow = {
+  id: string;
+  employee_id: string;
+  branch_id: string;
+  clock_in: string;
+  clock_out: string | null;
+};
 
 type AppUserRow = { id: string; org_id: string; employee_id: string };
 
@@ -88,7 +103,7 @@ export async function GET(req: NextRequest) {
     // tell whether someone has already clocked in for a shift starting now.
     admin
       .from("time_entries")
-      .select("id, employee_id, clock_in, clock_out")
+      .select("id, employee_id, branch_id, clock_in, clock_out")
       .or(`clock_out.is.null,clock_in.gte.${twoDaysAgo}`)
       .returns<EntryRow[]>(),
   ]);
@@ -174,8 +189,50 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // 3. End-of-day sales reminders: from 00:15 to 05:00 Bangkok, anyone still
+  //    clocked in at a shop whose sales for yesterday haven't been logged.
+  let salesReminders = 0;
+  const bangkokMinutes = (Math.floor(t / 60000) + 7 * 60) % 1440;
+  if (bangkokMinutes >= SALES_REMINDER_FROM_MINUTES && bangkokMinutes < SALES_REMINDER_UNTIL_MINUTES) {
+    const saleDate = addDays(today, -1);
+    const [logRes, branchRes] = await Promise.all([
+      admin.from("shop_sales_log").select("branch_id").eq("sale_date", saleDate),
+      admin.from("branches").select("id, org_id, name"),
+    ]);
+    // A missing table (migration not run yet) must not stop the other reminders.
+    if (!logRes.error && !branchRes.error) {
+      const logged = new Set((logRes.data ?? []).map((r) => r.branch_id as string));
+      for (const b of branchRes.data ?? []) {
+        if (logged.has(b.id as string)) continue;
+        for (const e of entries) {
+          if (e.clock_out || e.branch_id !== b.id) continue;
+          const user = userByEmployee.get(e.employee_id);
+          if (!user) continue;
+          salesReminders += 1;
+          sends.push(
+            notify({
+              orgId: b.org_id as string,
+              recipientAppUserId: user.id,
+              kind: "shift_reminder",
+              title: `Log ${b.name} sales`,
+              body: `Yesterday's sales aren't logged yet. Enter the Silom totals, count the cash and take a photo of the report.`,
+              link: "/clock",
+              dedupeKey: `shopsales:${b.id}:${saleDate}`,
+            })
+          );
+        }
+      }
+    }
+  }
+
   // notify() never throws and skips anything already sent (dedupe key).
   await Promise.all(sends);
 
-  return NextResponse.json({ ok: true, checkedAt: now.toISOString(), startReminders, clockOutReminders });
+  return NextResponse.json({
+    ok: true,
+    checkedAt: now.toISOString(),
+    startReminders,
+    clockOutReminders,
+    salesReminders,
+  });
 }

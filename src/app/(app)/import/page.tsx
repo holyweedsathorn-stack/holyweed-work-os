@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { Topbar } from "@/components/Topbar";
 import { SalesImporter } from "@/components/SalesImporter";
+import { ShopSalesCheck } from "@/components/ShopSalesCheck";
 import { fmtDateBKK, type Branch } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -74,6 +75,8 @@ export default async function ImportPage({
             )}
           </div>
         </div>
+
+        <ShopSalesCheck branches={branches ?? []} branchSlug={branch} />
 
         <div className="card mt-3.5">
           <h3 className="font-display text-[15px] font-semibold mb-2">How this works</h3>
