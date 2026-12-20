@@ -4,6 +4,7 @@ import { addDays } from "@/lib/types";
 import { revalidatePath } from "next/cache";
 import { requireManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkTaskPhoto, toImage } from "@/lib/photo-check";
 import { computeChecklistKpi, type ClockInLite, type EmployeeKpi, type RosteredShift, type SubmissionLite } from "@/lib/checklist-kpi";
 import type { ShiftCode, ShiftType } from "@/lib/shifts";
 
@@ -408,14 +409,15 @@ export async function updateChecklistItem(
  * managers want staff photos to match). Managers only.
  */
 export async function prepareReferencePhoto(
-  itemId: string
+  itemId: string,
+  test = false
 ): Promise<{ ok: true; path: string; token: string } | { ok: false; error: string }> {
   const guard = await requireManager("checklists.prepareReferencePhoto");
   if (!guard.ok) return { ok: false, error: guard.error };
   const admin = createAdminClient();
   const { data: item } = await admin.from("shift_checklist_items").select("id").eq("id", itemId).eq("org_id", guard.orgId).maybeSingle();
   if (!item) return { ok: false, error: "That task no longer exists." };
-  const path = `${guard.orgId}/reference/${itemId}-${crypto.randomUUID()}.jpg`;
+  const path = `${guard.orgId}/${test ? "reference-test" : "reference"}/${itemId}-${crypto.randomUUID()}.jpg`;
   const { data, error } = await admin.storage.from("checklist-photos").createSignedUploadUrl(path);
   if (error || !data) return { ok: false, error: error?.message ?? "Couldn't prepare the upload." };
   return { ok: true, path: data.path, token: data.token };
@@ -443,4 +445,46 @@ export async function setReferencePhoto(itemId: string, path: string | null): Pr
   if (old && old !== path) await admin.storage.from("checklist-photos").remove([old]);
   revalidatePath("/checklists");
   return { ok: true };
+}
+
+/**
+ * Try the AI check on a photo without saving anything: how a manager sees
+ * what the AI would say about a staff photo for this task (and tunes the
+ * reference photo). The test photo is deleted afterwards. Managers only.
+ */
+export async function testTaskPhoto(
+  itemId: string,
+  path: string
+): Promise<{ ok: true; verdict: "match" | "mismatch" | "unchecked"; reason: string } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.testTaskPhoto");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!path.startsWith(`${guard.orgId}/reference-test/${itemId}-`)) return { ok: false, error: "That photo isn't for this task." };
+  const admin = createAdminClient();
+  try {
+    const { data: item } = await admin
+      .from("shift_checklist_items")
+      .select("title, section, standard, reference_photo_path")
+      .eq("id", itemId)
+      .eq("org_id", guard.orgId)
+      .maybeSingle();
+    if (!item) return { ok: false, error: "That task no longer exists." };
+    const [{ data: blob }, ref] = await Promise.all([
+      admin.storage.from("checklist-photos").download(path),
+      (item as any).reference_photo_path
+        ? admin.storage.from("checklist-photos").download((item as any).reference_photo_path)
+        : Promise.resolve({ data: null }),
+    ]);
+    const photo = await toImage(blob);
+    if (!photo) return { ok: false, error: "Couldn't read that photo." };
+    const v = await checkTaskPhoto({
+      task: (item as any).title,
+      section: (item as any).section,
+      standard: (item as any).standard,
+      photo,
+      reference: await toImage(ref.data ?? null),
+    });
+    return { ok: true, verdict: v.verdict, reason: v.reason };
+  } finally {
+    await admin.storage.from("checklist-photos").remove([path]);
+  }
 }
