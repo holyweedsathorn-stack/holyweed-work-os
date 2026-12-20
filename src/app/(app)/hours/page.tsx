@@ -17,6 +17,15 @@ import {
   type TimeEntry,
 } from "@/lib/types";
 import { closestRosteredShift, hhmm, type ShiftType } from "@/lib/shifts";
+import { EntryFixForm } from "@/components/EntryFixForm";
+
+/** An ISO time as a Bangkok "YYYY-MM-DDTHH:MM", for datetime-local inputs. */
+function bkkInput(iso: string | Date) {
+  const d = new Date(new Date(iso).getTime() + 7 * 3600000);
+  return d.toISOString().slice(0, 16);
+}
+
+
 
 /** Minutes after the rostered start before a clock-in counts as late. */
 const LATE_GRACE_MINUTES = 10;
@@ -142,6 +151,26 @@ export default async function HoursPage({
   );
   const lateEntries = scoped.filter((e) => punctuality.get(e.id)?.late);
 
+  // For the clock-out form: the rostered end of the shift a clock-in belongs
+  // to (if it's already past), otherwise now.
+  const nowMs = Date.now();
+  const suggestion = (e: TimeEntry) => {
+    const m = closestRosteredShift(new Date(e.clock_in), e.employee_id, rostered ?? [], shiftTypes ?? [], MATCH_WINDOW_HOURS);
+    if (m && m.endsAt.getTime() <= nowMs) {
+      return { value: bkkInput(m.endsAt), label: `end of ${m.type.label} shift ${fmtTimeBKK(m.endsAt.toISOString())}` };
+    }
+    return { value: bkkInput(new Date(nowMs)), label: "now" };
+  };
+  const stillIn = scoped
+    .filter((e) => !e.clock_out)
+    .sort((a, b) => a.clock_in.localeCompare(b.clock_in));
+  const fixOf = (e: TimeEntry) => e as TimeEntry & {
+    edited_by_name?: string | null;
+    edit_note?: string | null;
+    original_clock_in?: string | null;
+    original_clock_out?: string | null;
+  };
+
   // Totals per employee
   const totals = new Map<
     string,
@@ -218,6 +247,45 @@ export default async function HoursPage({
             </div>
           </div>
         </div>
+
+        {stillIn.length > 0 && (
+          <div className="card mb-3.5">
+            <h3 className="font-display text-[15px] font-semibold mb-1">Still clocked in</h3>
+            <p className="text-[12px] text-inkMuted mt-0 mb-2.5">
+              Anyone who forgot to clock out: clock them out at the time they actually left.
+            </p>
+            <div className="flex flex-col">
+              {stillIn.map((e) => {
+                const hours = (nowMs - new Date(e.clock_in).getTime()) / 3600000;
+                const long = hours > 12;
+                const sug = suggestion(e);
+                return (
+                  <div key={e.id} className="py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1" style={{ borderTop: "1px solid var(--line)" }}>
+                    <b className="text-[13px] font-semibold flex-1 min-w-[120px]">{empById[e.employee_id]?.full_name}</b>
+                    <span className="text-[12px] text-inkMuted">
+                      in since {fmtDateBKK(e.clock_in)} {fmtTimeBKK(e.clock_in)} · {branchById[e.branch_id]?.name}
+                    </span>
+                    <span
+                      className="chip"
+                      style={long ? { background: "var(--critical-soft)", color: "var(--critical)" } : { background: "var(--good-soft)", color: "var(--good)" }}
+                    >
+                      {Math.floor(hours)}h {Math.floor((hours % 1) * 60)}m{long ? " — forgot?" : ""}
+                    </span>
+                    <EntryFixForm
+                      entryId={e.id}
+                      name={empById[e.employee_id]?.full_name ?? "them"}
+                      clockIn={bkkInput(e.clock_in)}
+                      clockOut={null}
+                      suggestedOut={sug.value}
+                      suggestedLabel={sug.label}
+                      mode="clock-out"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="card">
           <h3 className="font-display text-[15px] font-semibold mb-3.5">Hours per person</h3>
@@ -390,9 +458,11 @@ export default async function HoursPage({
             <p className="text-[13px] text-inkMuted">Nothing logged yet.</p>
           ) : (
             <div className="flex flex-col">
-              {scoped.slice(0, 30).map((e) => {
+              {scoped.slice(0, 60).map((e) => {
                 const emp = empById[e.employee_id];
                 const p = punctuality.get(e.id)!;
+                const f = fixOf(e);
+                const sug = suggestion(e);
                 return (
                   <div
                     key={e.id}
@@ -411,6 +481,23 @@ export default async function HoursPage({
                       <PunctualityChip p={p} />
                     </span>
                     <span className="num font-semibold w-[70px] text-right">{fmtDuration(entryDurationMs(e))}</span>
+                    <EntryFixForm
+                      entryId={e.id}
+                      name={emp?.full_name ?? "them"}
+                      clockIn={bkkInput(e.clock_in)}
+                      clockOut={e.clock_out ? bkkInput(e.clock_out) : null}
+                      suggestedOut={sug.value}
+                      suggestedLabel={sug.label}
+                      mode={e.clock_out ? "fix" : "clock-out"}
+                    />
+                    {f.edited_by_name && (
+                      <div className="w-full text-[11.5px] text-inkMuted">
+                        Changed by {f.edited_by_name}
+                        {f.original_clock_in &&
+                          ` · first recorded ${fmtTimeBKK(f.original_clock_in)} – ${f.original_clock_out ? fmtTimeBKK(f.original_clock_out) : "not clocked out"}`}
+                        {f.edit_note && ` · "${f.edit_note}"`}
+                      </div>
+                    )}
                   </div>
                 );
               })}
