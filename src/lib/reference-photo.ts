@@ -24,3 +24,14 @@ export async function referencePathFor(
   }
   return fallback ?? null;
 }
+
+/**
+ * Whether the AI check at this shop makes staff retake a photo it doubts
+ * (true), or only flags it for a manager (false, "flag only"). True when
+ * migration 0061 hasn't been run.
+ */
+export async function shopAiBlocks(admin: SupabaseClient, branchId: string): Promise<boolean> {
+  const { data, error } = await admin.from("branches").select("checklist_ai_blocks").eq("id", branchId).maybeSingle();
+  if (error || !data) return true;
+  return (data as { checklist_ai_blocks: boolean | null }).checklist_ai_blocks !== false;
+}

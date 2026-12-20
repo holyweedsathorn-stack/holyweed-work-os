@@ -7,6 +7,7 @@ import {
   prepareReferencePhoto,
   removeChecklistItem,
   setReferencePhoto,
+  setShopAiMode,
   testTaskPhoto,
   updateChecklistItem,
   type ChecklistSetup,
@@ -25,7 +26,7 @@ type Setup = Extract<ChecklistSetup, { checklists: unknown }>["checklists"];
  * Changes save straight away and apply from the next time staff open the
  * list; already-submitted checklists keep what they had.
  */
-type Shop = { id: string; name: string };
+type Shop = { id: string; name: string; aiBlocks: boolean };
 
 export function ChecklistShiftEditor({ checklists, shops = [] }: { checklists: Setup; shops?: Shop[] }) {
   const router = useRouter();
@@ -108,6 +109,19 @@ export function ChecklistShiftEditor({ checklists, shops = [] }: { checklists: S
   const [testing, setTesting] = useState<string | null>(null);
   // Which shop "Test a photo" checks as (its reference photo and layout).
   const [testShop, setTestShop] = useState<string>(shops[0]?.id ?? "");
+  const [aiMode, setAiMode] = useState<Record<string, boolean>>(() => Object.fromEntries(shops.map((b) => [b.id, b.aiBlocks])));
+
+  function switchAiMode(branchId: string, blocks: boolean) {
+    setError(null);
+    setAiMode((m) => ({ ...m, [branchId]: blocks }));
+    start(async () => {
+      const res = await setShopAiMode(branchId, blocks);
+      if (!res.ok) {
+        setError(res.error);
+        setAiMode((m) => ({ ...m, [branchId]: !blocks }));
+      }
+    });
+  }
   const [tests, setTests] = useState<Record<string, { verdict: string; reason: string; preview: string }>>({});
 
   async function testPhoto(itemId: string, original: File) {
@@ -196,6 +210,37 @@ export function ChecklistShiftEditor({ checklists, shops = [] }: { checklists: S
 
   return (
     <div className="flex flex-col gap-3">
+      {shops.length > 0 && (
+        <div className="rounded-[10px] px-3 py-2.5 mb-1" style={{ border: "1px solid var(--line)" }}>
+          <div className="text-[12.5px] font-semibold mb-1">AI photo check</div>
+          {shops.map((b) => (
+            <div key={b.id} className="flex flex-wrap items-center gap-2 py-1 text-[12.5px]">
+              <span className="min-w-[110px] font-semibold">{b.name}</span>
+              {[
+                { blocks: true, label: "Reject wrong photos" },
+                { blocks: false, label: "Flag only" },
+              ].map((o) => (
+                <button
+                  key={o.label}
+                  type="button"
+                  onClick={() => aiMode[b.id] !== o.blocks && switchAiMode(b.id, o.blocks)}
+                  className="rounded-full px-3 py-1 text-[12px] font-semibold"
+                  style={
+                    aiMode[b.id] === o.blocks
+                      ? { background: "var(--accent)", color: "var(--on-accent, #fff)" }
+                      : { border: "1px solid var(--line-strong)", color: "var(--ink-secondary)" }
+                  }
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          ))}
+          <div className="text-[11.5px] text-inkMuted mt-1">
+            Flag only: staff photos are always accepted, and ones the AI doubts are flagged for a manager. Use it until a shop&apos;s reference photos are added.
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-3 gap-2">
         {CODES.map((code) => (
           <div key={code} className="rounded-[10px] px-3 py-2" style={{ background: "var(--surface-2)" }}>

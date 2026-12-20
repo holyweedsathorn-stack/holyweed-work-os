@@ -343,7 +343,7 @@ export type ChecklistSetup =
         }[];
       }[];
       /** Shops a task can have its own reference photo for. */
-      shops: { id: string; name: string }[];
+      shops: { id: string; name: string; aiBlocks: boolean }[];
     }
   | { error: string };
 
@@ -357,7 +357,7 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
   const [{ data: lists }, withRef, { data: shopRows }, shopRefRes] = await Promise.all([
     admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
     itemQuery("id, checklist_id, section, title, standard, shifts, optional, sort_order, reference_photo_path"),
-    admin.from("branches").select("id, name").eq("org_id", guard.orgId).order("name"),
+    admin.from("branches").select("*").eq("org_id", guard.orgId).order("name"),
     admin.from("checklist_reference_photos").select("item_id, branch_id, photo_path").eq("org_id", guard.orgId),
   ]);
   // Migration 0060 not run yet: no per-shop photos.
@@ -394,7 +394,9 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
           ),
         })),
     })),
-    shops: shopRefRes.error ? [] : (shopRows ?? []).map((b: any) => ({ id: b.id as string, name: b.name as string })),
+    shops: shopRefRes.error
+      ? []
+      : (shopRows ?? []).map((b: any) => ({ id: b.id as string, name: b.name as string, aiBlocks: b.checklist_ai_blocks !== false })),
   };
 }
 
@@ -629,5 +631,23 @@ export async function removeChecklistItem(itemId: string): Promise<{ ok: true } 
   revalidatePath("/checklists");
   revalidatePath("/tasks");
   revalidatePath("/clock");
+  return { ok: true };
+}
+
+/**
+ * AI photo check mode for a shop: reject wrong photos (true), or accept
+ * every photo and flag doubtful ones for a manager (false). Managers only.
+ */
+export async function setShopAiMode(branchId: string, blocks: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.setShopAiMode");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("branches")
+    .update({ checklist_ai_blocks: blocks })
+    .eq("id", branchId)
+    .eq("org_id", guard.orgId);
+  if (error) return { ok: false, error: "Run migration 0061_shop_ai_photo_mode.sql in Supabase first, then try again." };
+  revalidatePath("/checklists");
   return { ok: true };
 }
