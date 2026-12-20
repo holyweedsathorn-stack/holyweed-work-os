@@ -1,0 +1,179 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireEmployee } from "@/lib/guard";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveWorkingBranch } from "@/lib/working-branch";
+import { addDays, bangkokToday } from "@/lib/types";
+import { SHOP_SALES_BUCKET, SHOP_SALES_MAX_DAYS_BACK } from "@/lib/shop-sales";
+
+export type ShopSalesResult = { ok: true; branchName: string } | { ok: false; error: string };
+
+export type ShopSalesEntry = {
+  saleDate: string;
+  total: number;
+  cashDiff: number;
+  recordedByName: string;
+};
+
+function amount(formData: FormData, name: string): number | null {
+  const raw = String(formData.get(name) ?? "").replace(/[,\s฿]/g, "");
+  if (!raw) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 && n <= 10_000_000 ? n : null;
+}
+
+/**
+ * A shop's end-of-day sales, entered by whoever is on shift: the cash, card,
+ * PromptPay and delivery totals from Silom's end-of-day report, the cash
+ * actually counted in the drawer (float taken out), and a photo of the
+ * report. Stored in shop_sales_log, one row per branch per day;
+ * re-submitting replaces it (and its photo).
+ *
+ * While no Silom import exists for that day, the figures are also copied
+ * into sales_daily (source 'staff') so the dashboard, monthly report and
+ * bank reconciliation have them. A later Silom import replaces that copy;
+ * the staff row stays for the comparison on the Import sales page.
+ */
+export async function recordShopSales(formData: FormData): Promise<ShopSalesResult> {
+  const guard = await requireEmployee("clock.recordShopSales");
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const today = bangkokToday();
+  const saleDate = String(formData.get("sale_date") ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return { ok: false, error: "Pick the date." };
+  if (saleDate > today) return { ok: false, error: "You can't log sales for a future day." };
+  if (saleDate < addDays(today, -SHOP_SALES_MAX_DAYS_BACK)) {
+    return {
+      ok: false,
+      error: `Only the last ${SHOP_SALES_MAX_DAYS_BACK} days can be logged here. Ask a manager for older days.`,
+    };
+  }
+
+  const cash = amount(formData, "cash");
+  const card = amount(formData, "card");
+  const promptpay = amount(formData, "promptpay");
+  const delivery = amount(formData, "delivery");
+  if (cash === null || card === null || promptpay === null || delivery === null) {
+    return { ok: false, error: "Check the amounts: numbers only, no minus signs." };
+  }
+  if (cash + card + promptpay + delivery === 0) return { ok: false, error: "Enter the totals from the Silom report." };
+
+  const countedRaw = String(formData.get("cash_counted") ?? "").trim();
+  const cashCounted = countedRaw ? amount(formData, "cash_counted") : null;
+  if (cashCounted === null) return { ok: false, error: "Count the cash in the drawer and enter it (without the float)." };
+
+  const photo = formData.get("report_photo");
+  if (!(photo instanceof File) || photo.size === 0) return { ok: false, error: "Take a photo of the Silom end-of-day report." };
+  if (!photo.type.startsWith("image/")) return { ok: false, error: "The report must be a photo." };
+  if (photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
+
+  const notes = String(formData.get("notes") ?? "").trim().slice(0, 1000) || null;
+
+  const admin = createAdminClient();
+  const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
+  const { data: branch } = await admin.from("branches").select("name").eq("id", branchId).maybeSingle();
+  if (!branch) return { ok: false, error: "Couldn't work out which shop you're at." };
+
+  const photoPath = `${guard.orgId}/${branchId}/${saleDate}/${crypto.randomUUID()}.jpg`;
+  const { error: upError } = await admin.storage
+    .from(SHOP_SALES_BUCKET)
+    .upload(photoPath, photo, { contentType: photo.type || "image/jpeg" });
+  if (upError) return { ok: false, error: upError.message };
+
+  // A correction replaces the earlier photo; remove it once the new row is in.
+  const { data: previous } = await admin
+    .from("shop_sales_log")
+    .select("report_photo_path")
+    .eq("branch_id", branchId)
+    .eq("sale_date", saleDate)
+    .maybeSingle();
+
+  const { error } = await admin.from("shop_sales_log").upsert(
+    {
+      org_id: guard.orgId,
+      branch_id: branchId,
+      sale_date: saleDate,
+      cash,
+      card,
+      promptpay,
+      delivery,
+      cash_counted: cashCounted,
+      report_photo_path: photoPath,
+      notes,
+      recorded_by_employee_id: guard.employeeId,
+      recorded_by_name: guard.fullName,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "branch_id,sale_date" }
+  );
+  if (error) {
+    await admin.storage.from(SHOP_SALES_BUCKET).remove([photoPath]);
+    return { ok: false, error: error.message };
+  }
+  if (previous?.report_photo_path && previous.report_photo_path !== photoPath) {
+    await admin.storage.from(SHOP_SALES_BUCKET).remove([previous.report_photo_path as string]);
+  }
+
+  // Fill sales_daily only while Silom hasn't supplied that day.
+  const { data: existing } = await admin
+    .from("sales_daily")
+    .select("source")
+    .eq("branch_id", branchId)
+    .eq("sale_date", saleDate)
+    .maybeSingle();
+  if (!existing || existing.source !== "silom") {
+    await admin.from("sales_daily").upsert(
+      {
+        org_id: guard.orgId,
+        branch_id: branchId,
+        sale_date: saleDate,
+        revenue: cash + card + promptpay + delivery,
+        cash,
+        card,
+        promptpay,
+        delivery,
+        source: "staff",
+      },
+      { onConflict: "branch_id,sale_date" }
+    );
+  }
+
+  revalidatePath("/clock");
+  revalidatePath("/import");
+  revalidatePath("/reconciliation");
+  revalidatePath("/shop");
+  return { ok: true, branchName: branch.name as string };
+}
+
+/** The staff member's shop, and which of the last few days are logged. */
+export async function getMyShopSales(): Promise<
+  { ok: true; branchName: string; recent: ShopSalesEntry[] } | { ok: false; error: string }
+> {
+  const guard = await requireEmployee("clock.getMyShopSales", { silent: true });
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const admin = createAdminClient();
+  const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
+  const [{ data: branch }, { data, error }] = await Promise.all([
+    admin.from("branches").select("name").eq("id", branchId).maybeSingle(),
+    admin
+      .from("shop_sales_log")
+      .select("sale_date, cash, card, promptpay, delivery, cash_counted, recorded_by_name")
+      .eq("branch_id", branchId)
+      .gte("sale_date", addDays(bangkokToday(), -SHOP_SALES_MAX_DAYS_BACK))
+      .order("sale_date", { ascending: false }),
+  ]);
+  if (error) return { ok: false, error: error.message };
+
+  return {
+    ok: true,
+    branchName: (branch?.name as string) ?? "",
+    recent: (data ?? []).map((r) => ({
+      saleDate: r.sale_date as string,
+      total: Number(r.cash) + Number(r.card) + Number(r.promptpay) + Number(r.delivery),
+      cashDiff: Number(r.cash_counted) - Number(r.cash),
+      recordedByName: r.recorded_by_name as string,
+    })),
+  };
+}

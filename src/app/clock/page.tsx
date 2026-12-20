@@ -22,6 +22,8 @@ import { ChatWidget } from "@/components/ChatWidget";
 import { LineShareHost } from "@/components/ShareToLine";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { listRecentExpenses } from "@/app/clock/expense-actions";
+import { ShopSalesForm } from "@/components/ShopSalesForm";
+import { getMyShopSales } from "@/app/clock/shop-sales-actions";
 import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
@@ -71,9 +73,13 @@ export default async function ClockPage({
   if (!me.employee_id) redirect("/dashboard");
 
   const today = bangkokToday();
-  const [shiftChecklists, expenses] = await Promise.all([
+  const bangkokHour = Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", hourCycle: "h23" }).format(new Date())
+  );
+  const [shiftChecklists, expenses, shopSales] = await Promise.all([
     getMyShiftChecklists(),
     tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
+    tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
   ]);
 
   const { data: employee } = await supabase
@@ -264,6 +270,25 @@ export default async function ClockPage({
               </div>
             )}
             {open && !("error" in shiftChecklists) && <ShiftChecklists data={shiftChecklists} />}
+
+            {/* End-of-day sales: whoever is on shift logs the Silom totals,
+                the counted cash and a photo of the report. */}
+            {open && shopSales && !shopSales.ok && (
+              <div
+                className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium"
+                style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
+              >
+                Couldn&apos;t load the end-of-day sales: {shopSales.error}
+              </div>
+            )}
+            {open && shopSales?.ok && (
+              <ShopSalesForm
+                branchName={shopSales.branchName}
+                today={today}
+                bangkokHour={bangkokHour}
+                recent={shopSales.recent}
+              />
+            )}
           </>
         )}
 
