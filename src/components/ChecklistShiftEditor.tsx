@@ -25,7 +25,9 @@ type Setup = Extract<ChecklistSetup, { checklists: unknown }>["checklists"];
  * Changes save straight away and apply from the next time staff open the
  * list; already-submitted checklists keep what they had.
  */
-export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
+type Shop = { id: string; name: string };
+
+export function ChecklistShiftEditor({ checklists, shops = [] }: { checklists: Setup; shops?: Shop[] }) {
   const router = useRouter();
   const [data, setData] = useState(checklists);
   // A task added on the server shows up after refresh: take the new list.
@@ -104,6 +106,8 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
     router.refresh();
   }
   const [testing, setTesting] = useState<string | null>(null);
+  // Which shop "Test a photo" checks as (its reference photo and layout).
+  const [testShop, setTestShop] = useState<string>(shops[0]?.id ?? "");
   const [tests, setTests] = useState<Record<string, { verdict: string; reason: string; preview: string }>>({});
 
   async function testPhoto(itemId: string, original: File) {
@@ -112,13 +116,14 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
     try {
       const small = await shrinkPhoto(original);
       const file = small ? new File([small], "test.jpg", { type: "image/jpeg" }) : original;
+      const shop = testShop || null;
       const prep = await prepareReferencePhoto(itemId, true);
       if (!prep.ok) throw new Error(prep.error);
       const { error: upErr } = await createClient()
         .storage.from("checklist-photos")
         .uploadToSignedUrl(prep.path, prep.token, file, { contentType: file.type || "image/jpeg" });
       if (upErr) throw new Error(upErr.message);
-      const res = await testTaskPhoto(itemId, prep.path);
+      const res = await testTaskPhoto(itemId, prep.path, shop);
       if (!res.ok) throw new Error(res.error);
       setTests((prev) => ({ ...prev, [itemId]: { verdict: res.verdict, reason: res.reason, preview: URL.createObjectURL(file) } }));
     } catch (e) {
@@ -130,22 +135,33 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
 
   // Reference photo: the view staff photos should match. Upload straight to
   // storage, then save the path on the task.
-  async function uploadReference(itemId: string, original: File) {
+  async function uploadReference(itemId: string, original: File, branchId: string | null = null) {
     setError(null);
-    setRefBusy(itemId);
+    setRefBusy(`${itemId}:${branchId ?? "all"}`);
     try {
       const small = await shrinkPhoto(original);
       const file = small ? new File([small], "reference.jpg", { type: "image/jpeg" }) : original;
-      const prep = await prepareReferencePhoto(itemId);
+      const prep = await prepareReferencePhoto(itemId, false, branchId);
       if (!prep.ok) throw new Error(prep.error);
       const { error: upErr } = await createClient()
         .storage.from("checklist-photos")
         .uploadToSignedUrl(prep.path, prep.token, file, { contentType: file.type || "image/jpeg" });
       if (upErr) throw new Error(upErr.message);
-      const res = await setReferencePhoto(itemId, prep.path);
+      const res = await setReferencePhoto(itemId, prep.path, branchId);
       if (!res.ok) throw new Error(res.error);
       const preview = URL.createObjectURL(file);
-      setData((prev) => prev.map((c) => ({ ...c, items: c.items.map((it) => (it.id === itemId ? { ...it, referenceUrl: preview } : it)) })));
+      setData((prev) =>
+        prev.map((c) => ({
+          ...c,
+          items: c.items.map((it) =>
+            it.id !== itemId
+              ? it
+              : branchId
+                ? { ...it, shopRefs: { ...it.shopRefs, [branchId]: preview } }
+                : { ...it, referenceUrl: preview }
+          ),
+        }))
+      );
       router.refresh();
     } catch (e) {
       setError(`Reference photo didn't save: ${e instanceof Error ? e.message : "try again"}.`);
@@ -154,13 +170,23 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
     }
   }
 
-  async function removeReference(itemId: string) {
+  async function removeReference(itemId: string, branchId: string | null = null) {
     setError(null);
-    setRefBusy(itemId);
-    const res = await setReferencePhoto(itemId, null);
+    setRefBusy(`${itemId}:${branchId ?? "all"}`);
+    const res = await setReferencePhoto(itemId, null, branchId);
     setRefBusy(null);
     if (!res.ok) return setError(res.error);
-    setData((prev) => prev.map((c) => ({ ...c, items: c.items.map((it) => (it.id === itemId ? { ...it, referenceUrl: null } : it)) })));
+    setData((prev) =>
+      prev.map((c) => ({
+        ...c,
+        items: c.items.map((it) => {
+          if (it.id !== itemId) return it;
+          if (!branchId) return { ...it, referenceUrl: null };
+          const { [branchId]: _gone, ...rest } = it.shopRefs;
+          return { ...it, shopRefs: rest };
+        }),
+      }))
+    );
     router.refresh();
   }
 
@@ -327,40 +353,75 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
                         {it.optional ? "✓ Only if guests" : "Always needed"}
                       </button>
                     </div>
-                    <div className="flex items-center gap-2 mt-2">
-                      {it.referenceUrl && (
-                        <a href={it.referenceUrl} target="_blank" rel="noreferrer" className="flex-none">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={it.referenceUrl} alt="" className="w-11 h-11 rounded-[8px] object-cover" />
-                        </a>
-                      )}
-                      <label
-                        className="inline-flex items-center rounded-[8px] px-2.5 py-1 text-[12px] font-semibold cursor-pointer"
-                        style={{ border: "1px solid var(--line-strong)", color: "var(--ink-secondary)", opacity: refBusy === it.id ? 0.6 : 1 }}
-                      >
-                        {refBusy === it.id ? "Saving…" : it.referenceUrl ? "Change reference photo" : "📷 Add reference photo"}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          disabled={refBusy === it.id}
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            if (f) void uploadReference(it.id, f);
-                          }}
-                        />
-                      </label>
-                      {it.referenceUrl && (
-                        <button
-                          type="button"
-                          disabled={refBusy === it.id}
-                          onClick={() => void removeReference(it.id)}
-                          className="text-[12px] font-semibold"
-                          style={{ color: "var(--critical)" }}
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      {(shops.length ? shops.map((b) => ({ key: b.id, branchId: b.id as string | null, label: b.name, url: (it.shopRefs[b.id] ?? null) as string | null })) : [])
+                        .concat(
+                          !shops.length || it.referenceUrl
+                            ? [{ key: "all", branchId: null, label: shops.length ? "All shops (old)" : "", url: it.referenceUrl }]
+                            : []
+                        )
+                        .map((slot) => {
+                          const busy = refBusy === `${it.id}:${slot.branchId ?? "all"}`;
+                          return (
+                            <div key={slot.key} className="flex items-center gap-1.5 rounded-[8px] pr-1.5" style={{ border: "1px solid var(--line)" }}>
+                              {slot.url ? (
+                                <a href={slot.url} target="_blank" rel="noreferrer" className="flex-none">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={slot.url} alt="" className="w-11 h-11 rounded-[8px] object-cover" />
+                                </a>
+                              ) : null}
+                              <label
+                                className="inline-flex items-center px-2 py-1 text-[12px] font-semibold cursor-pointer"
+                                style={{ color: "var(--ink-secondary)", opacity: busy ? 0.6 : 1 }}
+                              >
+                                {busy
+                                  ? "Saving…"
+                                  : slot.label
+                                    ? `${slot.url ? "Change" : "📷 Add"} ${slot.label}`
+                                    : slot.url
+                                      ? "Change reference photo"
+                                      : "📷 Add reference photo"}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (f) void uploadReference(it.id, f, slot.branchId);
+                                  }}
+                                />
+                              </label>
+                              {slot.url && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void removeReference(it.id, slot.branchId)}
+                                  className="text-[12px] font-semibold"
+                                  style={{ color: "var(--critical)" }}
+                                  aria-label={`Remove ${slot.label || "reference"} photo`}
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      {shops.length > 1 && (
+                        <select
+                          value={testShop}
+                          onChange={(e) => setTestShop(e.target.value)}
+                          className="rounded-[8px] border px-1.5 py-1 text-[12px]"
+                          style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                          aria-label="Test as shop"
                         >
-                          Remove
-                        </button>
+                          {shops.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              Test at {b.name}
+                            </option>
+                          ))}
+                        </select>
                       )}
                       <label
                         className="inline-flex items-center rounded-[8px] px-2.5 py-1 text-[12px] font-semibold cursor-pointer"
@@ -380,8 +441,11 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
                         />
                       </label>
                     </div>
-                    {!it.referenceUrl && (
-                      <div className="text-[11.5px] text-inkMuted mt-1">No reference photo: AI checks staff photos against the task name.</div>
+                    {!it.referenceUrl && !Object.keys(it.shopRefs).length && (
+                      <div className="text-[11.5px] text-inkMuted mt-1">
+                        No reference photo: AI checks staff photos against the task name.
+                        {shops.length > 1 ? " Add one per shop, taken from the angle you want." : ""}
+                      </div>
                     )}
                     {tests[it.id] && (
                       <div

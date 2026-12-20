@@ -91,7 +91,7 @@ export default async function ChecklistsPage({
                 <p className="text-[12px] text-inkMuted mb-3 mt-0">
                   Choose which shifts each task is on. &quot;Only if guests&quot; tasks get a &quot;Not needed this shift&quot; button for staff, which counts as done in the KPI.
                 </p>
-                <ChecklistShiftEditor checklists={setup.checklists} />
+                <ChecklistShiftEditor checklists={setup.checklists} shops={setup.shops} />
               </div>
             )}
 

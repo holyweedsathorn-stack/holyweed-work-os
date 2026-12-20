@@ -13,6 +13,7 @@ import {
 } from "@/lib/shifts";
 import { ON_TIME_GRACE_MINUTES } from "@/lib/checklist-kpi";
 import { checkTaskPhoto, toImage, MAX_AI_REJECTS, type PhotoVerdict } from "@/lib/photo-check";
+import { referencePathFor } from "@/lib/reference-photo";
 
 export type Result = { ok: true } | { ok: false; error: string };
 /** On success, the report text staff share to the LINE group with the photo. */
@@ -253,11 +254,13 @@ export async function checkChecklistPhoto(checklistId: string, itemId: string, p
   }
   if (!item) return { ok: false, error: "That task no longer exists — reload the page." };
 
+  const [refPath, { data: shop }] = await Promise.all([
+    referencePathFor(admin, guard.orgId, itemId, current.shift.branch_id, item.reference_photo_path),
+    admin.from("branches").select("name").eq("id", current.shift.branch_id).maybeSingle(),
+  ]);
   const [{ data: photoBlob }, ref] = await Promise.all([
     admin.storage.from(PHOTO_BUCKET).download(path),
-    item.reference_photo_path
-      ? admin.storage.from(PHOTO_BUCKET).download(item.reference_photo_path)
-      : Promise.resolve({ data: null }),
+    refPath ? admin.storage.from(PHOTO_BUCKET).download(refPath) : Promise.resolve({ data: null }),
   ]);
   const photo = await toImage(photoBlob);
   const verdict: PhotoVerdict = photo
@@ -267,6 +270,7 @@ export async function checkChecklistPhoto(checklistId: string, itemId: string, p
         standard: item.standard,
         photo,
         reference: await toImage(ref.data ?? null),
+        shop: (shop?.name as string | undefined) ?? null,
       })
     : { verdict: "unchecked", reason: "Couldn't read the photo." };
 

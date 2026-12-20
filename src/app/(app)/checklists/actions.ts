@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkTaskPhoto, toImage } from "@/lib/photo-check";
+import { referencePathFor } from "@/lib/reference-photo";
 import { computeChecklistKpi, type ClockInLite, type EmployeeKpi, type RosteredShift, type SubmissionLite } from "@/lib/checklist-kpi";
 import type { ShiftCode, ShiftType } from "@/lib/shifts";
 
@@ -337,8 +338,12 @@ export type ChecklistSetup =
           shifts: ShiftCode[];
           optional: boolean;
           referenceUrl: string | null;
+          /** Branch id -> that shop's own reference photo URL. */
+          shopRefs: Record<string, string>;
         }[];
       }[];
+      /** Shops a task can have its own reference photo for. */
+      shops: { id: string; name: string }[];
     }
   | { error: string };
 
@@ -349,14 +354,21 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
   const admin = createAdminClient();
   const itemQuery = (cols: string) =>
     admin.from("shift_checklist_items").select(cols).eq("org_id", guard.orgId).eq("active", true).order("sort_order");
-  const [{ data: lists }, withRef] = await Promise.all([
+  const [{ data: lists }, withRef, { data: shopRows }, shopRefRes] = await Promise.all([
     admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
     itemQuery("id, checklist_id, section, title, standard, shifts, optional, sort_order, reference_photo_path"),
+    admin.from("branches").select("id, name").eq("org_id", guard.orgId).order("name"),
+    admin.from("checklist_reference_photos").select("item_id, branch_id, photo_path").eq("org_id", guard.orgId),
   ]);
+  // Migration 0060 not run yet: no per-shop photos.
+  const shopRefRows = shopRefRes.error ? [] : ((shopRefRes.data ?? []) as { item_id: string; branch_id: string; photo_path: string }[]);
   const { data: items } = withRef.error
     ? await itemQuery("id, checklist_id, section, title, standard, shifts, optional, sort_order")
     : withRef;
-  const refPaths = (items ?? []).map((i: any) => i.reference_photo_path as string | null).filter((p): p is string => !!p);
+  const refPaths = [
+    ...(items ?? []).map((i: any) => i.reference_photo_path as string | null).filter((p): p is string => !!p),
+    ...shopRefRows.map((r) => r.photo_path),
+  ];
   const { data: refSigned } = refPaths.length
     ? await admin.storage.from("checklist-photos").createSignedUrls(refPaths, 60 * 60)
     : { data: [] as { path: string | null; signedUrl: string }[] };
@@ -375,8 +387,14 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
           shifts: SHIFT_CODES.filter((c) => ((i.shifts as string[]) ?? SHIFT_CODES).includes(c)),
           optional: !!i.optional,
           referenceUrl: i.reference_photo_path ? refUrl.get(i.reference_photo_path) ?? null : null,
+          shopRefs: Object.fromEntries(
+            shopRefRows
+              .filter((r) => r.item_id === i.id && refUrl.has(r.photo_path))
+              .map((r) => [r.branch_id, refUrl.get(r.photo_path) as string])
+          ),
         })),
     })),
+    shops: shopRefRes.error ? [] : (shopRows ?? []).map((b: any) => ({ id: b.id as string, name: b.name as string })),
   };
 }
 
@@ -430,25 +448,57 @@ export async function updateChecklistItem(
  */
 export async function prepareReferencePhoto(
   itemId: string,
-  test = false
+  test = false,
+  branchId: string | null = null
 ): Promise<{ ok: true; path: string; token: string } | { ok: false; error: string }> {
   const guard = await requireManager("checklists.prepareReferencePhoto");
   if (!guard.ok) return { ok: false, error: guard.error };
   const admin = createAdminClient();
   const { data: item } = await admin.from("shift_checklist_items").select("id").eq("id", itemId).eq("org_id", guard.orgId).maybeSingle();
   if (!item) return { ok: false, error: "That task no longer exists." };
-  const path = `${guard.orgId}/${test ? "reference-test" : "reference"}/${itemId}-${crypto.randomUUID()}.jpg`;
+  const path = `${guard.orgId}/${test ? "reference-test" : "reference"}/${itemId}-${branchId ? branchId + "-" : ""}${crypto.randomUUID()}.jpg`;
   const { data, error } = await admin.storage.from("checklist-photos").createSignedUploadUrl(path);
   if (error || !data) return { ok: false, error: error?.message ?? "Couldn't prepare the upload." };
   return { ok: true, path: data.path, token: data.token };
 }
 
-/** Save (or remove, with null) a task's reference photo. Managers only. */
-export async function setReferencePhoto(itemId: string, path: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+/**
+ * Save (or remove, with null) a task's reference photo: for one shop when
+ * branchId is given, else the old all-shops photo. Managers only.
+ */
+export async function setReferencePhoto(
+  itemId: string,
+  path: string | null,
+  branchId: string | null = null
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const guard = await requireManager("checklists.setReferencePhoto");
   if (!guard.ok) return { ok: false, error: guard.error };
-  if (path && !path.startsWith(`${guard.orgId}/reference/${itemId}-`)) return { ok: false, error: "That photo isn't for this task." };
+  if (path && !path.startsWith(`${guard.orgId}/reference/${itemId}-${branchId ? branchId + "-" : ""}`)) {
+    return { ok: false, error: "That photo isn't for this task." };
+  }
   const admin = createAdminClient();
+  if (branchId) {
+    const { data: item } = await admin.from("shift_checklist_items").select("id").eq("id", itemId).eq("org_id", guard.orgId).maybeSingle();
+    if (!item) return { ok: false, error: "That task no longer exists." };
+    const { data: old, error: readErr } = await admin
+      .from("checklist_reference_photos")
+      .select("photo_path")
+      .eq("org_id", guard.orgId)
+      .eq("item_id", itemId)
+      .eq("branch_id", branchId)
+      .maybeSingle();
+    if (readErr) return { ok: false, error: "Run migration 0060_reference_photo_per_shop.sql in Supabase first, then try again." };
+    const { error } = path
+      ? await admin
+          .from("checklist_reference_photos")
+          .upsert({ org_id: guard.orgId, item_id: itemId, branch_id: branchId, photo_path: path }, { onConflict: "item_id,branch_id" })
+      : await admin.from("checklist_reference_photos").delete().eq("org_id", guard.orgId).eq("item_id", itemId).eq("branch_id", branchId);
+    if (error) return { ok: false, error: error.message };
+    const oldPath = (old?.photo_path as string | undefined) ?? null;
+    if (oldPath && oldPath !== path) await admin.storage.from("checklist-photos").remove([oldPath]);
+    revalidatePath("/checklists");
+    return { ok: true };
+  }
   const { data: item, error: readErr } = await admin
     .from("shift_checklist_items")
     .select("reference_photo_path")
@@ -474,7 +524,8 @@ export async function setReferencePhoto(itemId: string, path: string | null): Pr
  */
 export async function testTaskPhoto(
   itemId: string,
-  path: string
+  path: string,
+  branchId: string | null = null
 ): Promise<{ ok: true; verdict: "match" | "mismatch" | "unchecked"; reason: string } | { ok: false; error: string }> {
   const guard = await requireManager("checklists.testTaskPhoto");
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -488,11 +539,13 @@ export async function testTaskPhoto(
       .eq("org_id", guard.orgId)
       .maybeSingle();
     if (!item) return { ok: false, error: "That task no longer exists." };
+    const [refPath, { data: shop }] = await Promise.all([
+      referencePathFor(admin, guard.orgId, itemId, branchId, (item as any).reference_photo_path),
+      branchId ? admin.from("branches").select("name").eq("id", branchId).maybeSingle() : Promise.resolve({ data: null }),
+    ]);
     const [{ data: blob }, ref] = await Promise.all([
       admin.storage.from("checklist-photos").download(path),
-      (item as any).reference_photo_path
-        ? admin.storage.from("checklist-photos").download((item as any).reference_photo_path)
-        : Promise.resolve({ data: null }),
+      refPath ? admin.storage.from("checklist-photos").download(refPath) : Promise.resolve({ data: null }),
     ]);
     const photo = await toImage(blob);
     if (!photo) return { ok: false, error: "Couldn't read that photo." };
@@ -502,6 +555,7 @@ export async function testTaskPhoto(
       standard: (item as any).standard,
       photo,
       reference: await toImage(ref.data ?? null),
+      shop: ((shop as any)?.name as string | undefined) ?? null,
     });
     return { ok: true, verdict: v.verdict, reason: v.reason };
   } finally {
