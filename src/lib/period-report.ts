@@ -76,8 +76,15 @@ const SOURCE_LABEL: Record<string, string> = {
   airbnb: "Airbnb",
   hostelworld: "Hostelworld",
   direct: "Direct",
+  trip_com: "Trip.com",
+  expedia: "Expedia",
+  walk_in: "Walk-in",
   other: "Other",
 };
+
+function sourceLabel(source: string) {
+  return SOURCE_LABEL[source] ?? source.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+}
 
 function weekday(date: string) {
   return new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -257,9 +264,16 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       }
     }
 
+    // Shifts still open count up to the end of the period, at most
+    // FORGOT_CLOCK_OUT_HOURS: a forgotten clock-out is flagged, not counted.
+    const periodEnd = new Date(toTs).getTime();
     const hours = entries
       .filter((e) => e.branch_id === b.id)
-      .reduce((sum, e) => sum + ((e.clock_out ? new Date(e.clock_out).getTime() : now) - new Date(e.clock_in).getTime()) / 3600000, 0);
+      .reduce((sum, e) => {
+        const start = new Date(e.clock_in).getTime();
+        const end = e.clock_out ? new Date(e.clock_out).getTime() : Math.min(now, periodEnd, start + FORGOT_CLOCK_OUT_HOURS * 3600000);
+        return sum + Math.max(0, end - start) / 3600000;
+      }, 0);
 
     return {
       branchId: b.id,
@@ -362,7 +376,7 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       checkOuts: staysOutR.count ?? 0,
       inHouse: inHouseR.count ?? 0,
       bySource: [...bySource]
-        .map(([source, count]) => ({ source: SOURCE_LABEL[source] ?? source, count }))
+        .map(([source, count]) => ({ source: sourceLabel(source), count }))
         .sort((a, b) => b.count - a.count),
     },
     flags: flags.sort((a, b) => (a.level === b.level ? 0 : a.level === "bad" ? -1 : 1)),
