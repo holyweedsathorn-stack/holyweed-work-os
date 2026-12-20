@@ -285,7 +285,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
   return (
     <form onSubmit={onSubmit} className="card flex flex-col gap-4">
       <p className="text-[12px] text-inkMuted m-0">
-        Take a photo of each task when it&apos;s done — the photo ticks it. {doneCount} of {allItems.length} done
+        Take or upload a photo of each task when it&apos;s done — the photo ticks it. {doneCount} of {allItems.length} done
         {skipCount > 0 ? `, ${skipCount} not needed` : ""}.
       </p>
       {allOptional && tickedIds.size === 0 && skipCount < allItems.length && (
@@ -352,6 +352,25 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
                       }}
                     />
                   </label>
+                  {!busy && (
+                    // A photo already on the phone (e.g. taken earlier, or sent by a colleague).
+                    <label
+                      className="inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold cursor-pointer"
+                      style={{ border: "1px solid var(--line-strong)", color: "var(--ink-secondary)" }}
+                    >
+                      🖼️ Upload photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) void addPhoto(it.id, f);
+                        }}
+                      />
+                    </label>
+                  )}
                   {it.optional && !isTicked && (
                     <button
                       type="button"
