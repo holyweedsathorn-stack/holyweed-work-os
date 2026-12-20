@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fillDailySalesFromSnapshots } from "@/lib/silom-daily";
 import { fetchSilomSnapshot } from "@/lib/silom-live";
 
 // Headless Chromium + a real login round trip easily takes 10-20s -- this
@@ -84,7 +85,12 @@ export async function GET(req: NextRequest) {
     });
     if (insertErr) throw insertErr;
 
-    return NextResponse.json({ ok: true, shop, snapshot });
+    // Tonight's totals (and any recent day without an export) become the
+    // day's sales, so reports don't depend on someone uploading the export.
+    const daily = await fillDailySalesFromSnapshots(admin, org.id, branch.id);
+    if (daily.error) console.error(`[cron/silom-sync] ${shop} daily sales:`, daily.error);
+
+    return NextResponse.json({ ok: true, shop, snapshot, dailyFilled: daily.filled, dailyError: daily.error });
   } catch (err) {
     // Never let a broken Silom login/page take the app down -- a missed
     // refresh just means the dashboard shows an older "as of" time.

@@ -23,7 +23,7 @@ type StaffRow = Amounts & {
   notes: string | null;
   recorded_by_name: string;
 };
-type SilomRow = Amounts & { branch_id: string; sale_date: string };
+type SilomRow = Amounts & { branch_id: string; sale_date: string; revenue: number | null; source: string };
 
 const baht = (n: number) => `฿${Math.round(n).toLocaleString("en-US")}`;
 const total = (a: Amounts) => METHODS.reduce((s, m) => s + Number(a[m.key] ?? 0), 0);
@@ -68,9 +68,9 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
       .returns<StaffRow[]>(),
     supabase
       .from("sales_daily")
-      .select("branch_id, sale_date, cash, card, promptpay, delivery")
+      .select("branch_id, sale_date, cash, card, promptpay, delivery, revenue, source")
       .in("branch_id", branchIds)
-      .eq("source", "silom")
+      .in("source", ["silom", "silom_live"])
       .gte("sale_date", from)
       .returns<SilomRow[]>(),
   ]);
@@ -125,6 +125,19 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
       problems += 1;
     } else if (!p) {
       status = <Chip tone="warn">Silom not imported</Chip>;
+    } else if (p.source === "silom_live") {
+      // Nightly dashboard totals have no payment split: compare the total.
+      const d = METHODS.reduce((x, m) => x + Number(s[m.key]), 0) - Number(p.revenue ?? 0);
+      if (Math.abs(d) <= SHOP_SALES_TOLERANCE) status = <Chip tone="good">Total matches</Chip>;
+      else {
+        problems += 1;
+        status = (
+          <Chip tone="bad">
+            Total {d > 0 ? "+" : "−"}
+            {baht(Math.abs(d))}
+          </Chip>
+        );
+      }
     } else {
       const diffs = METHODS.map((m) => ({ ...m, d: Number(s[m.key]) - Number(p[m.key] ?? 0) })).filter(
         (m) => Math.abs(m.d) > SHOP_SALES_TOLERANCE
@@ -147,7 +160,8 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
 
     let cashCheck: React.ReactNode = <span className="text-inkMuted">—</span>;
     if (s) {
-      const silomCash = p ? Number(p.cash ?? 0) : Number(s.cash);
+      // Nightly totals have no cash figure of their own (it's the staff's).
+      const silomCash = p && p.source === "silom" ? Number(p.cash ?? 0) : Number(s.cash);
       const d = Number(s.cash_counted) - silomCash;
       if (Math.abs(d) <= SHOP_SALES_TOLERANCE) cashCheck = <Chip tone="good">OK</Chip>;
       else {
@@ -169,7 +183,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
           {s ? baht(total(s)) : <span className="text-inkMuted">—</span>}
           {s && <div className="text-[11px] text-inkMuted">{s.recorded_by_name}</div>}
         </td>
-        <td className="py-2 pr-2 text-right whitespace-nowrap">{p ? baht(total(p)) : <span className="text-inkMuted">—</span>}</td>
+        <td className="py-2 pr-2 text-right whitespace-nowrap">{p ? baht(p.source === "silom_live" ? Number(p.revenue ?? 0) : total(p)) : <span className="text-inkMuted">—</span>}</td>
         <td className="py-2 pr-2 text-right">{status}</td>
         <td className="py-2 pr-2 text-right">{cashCheck}</td>
         <td className="py-2 text-right whitespace-nowrap">
