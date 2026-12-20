@@ -1,15 +1,14 @@
-# Clock-in / clock-out reminders, and the daily / weekly / monthly reports.
+# Backup caller for the clock-in / clock-out reminders and the daily /
+# weekly / monthly reports.
 #
-# Vercel Hobby only runs its own crons once a day, so GitHub runs this one
-# every 5 minutes instead. It just calls the app; all the logic (and the
-# once-per-shift de-duplication) lives in src/app/api/cron/shift-reminders.
+# Vercel's own cron (vercel.json, Pro plan) is the main scheduler: it calls
+# /api/cron/shift-reminders every 5 minutes and /api/cron/reports every 10
+# minutes from 08:00 to 10:59 Bangkok. GitHub delays scheduled runs on free
+# runners by hours, so this only fills in if Vercel's cron is ever off. Both
+# routes de-duplicate, so a double call sends nothing twice.
 #
 # Needs a repository secret CRON_SECRET with the same value as the
 # CRON_SECRET environment variable on Vercel.
-#
-# GitHub can start scheduled runs late at busy times, and pauses schedules in
-# a public repo after 60 days without any commits — re-enable it from the
-# Actions tab if that happens.
 name: Shift reminders
 
 on:
