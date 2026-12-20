@@ -230,6 +230,12 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       if (Math.abs(d) > SHOP_SALES_TOLERANCE) {
         flags.push({ level: "bad", text: `${b.name} ${dayLabel(log.sale_date)}: cash ${d < 0 ? "short" : "over"} ${baht(Math.abs(d))}` });
       }
+      if (silom && silom.source === "silom_live") {
+        const d = n(log.cash) + n(log.card) + n(log.promptpay) + n(log.delivery) - n(silom.revenue);
+        if (Math.abs(d) > SHOP_SALES_TOLERANCE) {
+          flags.push({ level: "warn", text: `${b.name} ${dayLabel(log.sale_date)}: staff total differs from Silom by ${d > 0 ? "+" : "−"}${baht(Math.abs(d))}` });
+        }
+      }
       if (silom && silom.source === "silom") {
         const diffs = (["cash", "card", "promptpay", "delivery"] as const)
           .map((k) => ({ k, d: n(log[k]) - n(silom[k]) }))
@@ -286,7 +292,7 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       delivery: s.reduce((x, r) => x + n(r.delivery), 0),
       grossProfit: withCost.length ? withCost.reduce((x, r) => x + (r.profit != null ? n(r.profit) : n(r.revenue) - n(r.cost)), 0) : null,
       bills: s.reduce((x, r) => x + n(r.bill_count), 0),
-      daysFromSilom: s.filter((r) => r.source === "silom").length,
+      daysFromSilom: s.filter((r) => r.source === "silom" || r.source === "silom_live").length,
       daysFromStaff: s.filter((r) => r.source === "staff").length,
       daysMissing: missing.length,
       cashDiff,

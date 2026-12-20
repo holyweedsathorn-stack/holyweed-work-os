@@ -122,7 +122,14 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
     .eq("branch_id", branchId)
     .eq("sale_date", saleDate)
     .maybeSingle();
-  if (!existing || existing.source !== "silom") {
+  if (existing?.source === "silom_live") {
+    // Silom's nightly totals stand; the staff log adds the payment split.
+    await admin
+      .from("sales_daily")
+      .update({ cash, card, promptpay, delivery })
+      .eq("branch_id", branchId)
+      .eq("sale_date", saleDate);
+  } else if (!existing || existing.source !== "silom") {
     await admin.from("sales_daily").upsert(
       {
         org_id: guard.orgId,
