@@ -127,15 +127,24 @@ export async function inviteStaff(employeeId: string): Promise<InviteResult> {
   // "they forgot their password".
   const { data: existing } = await admin
     .from("app_users")
-    .select("id")
+    .select("id, role")
     .eq("employee_id", employeeId)
     .maybeSingle();
   if (existing) await admin.auth.admin.deleteUser(existing.id);
 
+  // Keep the access they had: a manager who also works shifts stays a manager.
+  const { data: pendingInvite } = await admin
+    .from("invites")
+    .select("role")
+    .eq("employee_id", employeeId)
+    .is("accepted_at", null)
+    .maybeSingle();
+  const keepRole = (existing?.role ?? pendingInvite?.role) === "manager" ? "manager" : "staff";
+
   const res = await issueInvite({
     orgId: employee.org_id,
     fullName: employee.full_name,
-    role: "staff",
+    role: keepRole,
     employeeId: employee.id,
   });
   revalidatePath("/team");
@@ -209,6 +218,57 @@ export async function setStaffActive(employeeId: string, active: boolean): Promi
 
   const { error } = await admin.from("employees").update({ active }).eq("id", employeeId);
   if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/team");
+  return { ok: true };
+}
+
+/**
+ * App access for someone on the roster: "staff" sees only the clock screen;
+ * "manager" also gets the management pages (Expenses, Import sales, Team…)
+ * and still clocks in for their own shifts. Applies to their login, or to
+ * their pending invite if they haven't set one up yet. Owners aren't changed
+ * here, and nobody can remove their own manager access.
+ */
+export async function setAppAccess(employeeId: string, access: "staff" | "manager"): Promise<Result> {
+  const guard = await requireManager("team.setAppAccess", "Only owners and managers can change app access.");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (access !== "staff" && access !== "manager") return { ok: false, error: "Choose Staff or Manager." };
+
+  const admin = createAdminClient();
+  const { data: employee } = await admin
+    .from("employees")
+    .select("id, org_id")
+    .eq("id", employeeId)
+    .eq("org_id", guard.orgId)
+    .maybeSingle();
+  if (!employee) return { ok: false, error: "Could not find that team member." };
+
+  const { data: login } = await admin
+    .from("app_users")
+    .select("id, role")
+    .eq("employee_id", employeeId)
+    .maybeSingle();
+
+  if (login) {
+    if (login.role === "owner") return { ok: false, error: "Owners always have full access." };
+    if (login.id === guard.userId && access === "staff") {
+      return { ok: false, error: "You can't remove your own manager access. Ask another manager or the owner." };
+    }
+    const { error } = await admin.from("app_users").update({ role: access }).eq("id", login.id);
+    if (error) return { ok: false, error: error.message };
+  } else {
+    const { data: updated, error } = await admin
+      .from("invites")
+      .update({ role: access })
+      .eq("employee_id", employeeId)
+      .is("accepted_at", null)
+      .select("id");
+    if (error) return { ok: false, error: error.message };
+    if (!updated || updated.length === 0) {
+      return { ok: false, error: "They don't have a login yet. Send them an invite link first." };
+    }
+  }
 
   revalidatePath("/team");
   return { ok: true };

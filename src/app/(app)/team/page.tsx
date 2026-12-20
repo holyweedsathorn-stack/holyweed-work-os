@@ -32,7 +32,7 @@ export default async function TeamPage({
   const status = sp.status || "all";
   const supabase = await createClient();
 
-  const [{ data: branches }, { data: employees }, { data: openEntries }, { data: everWorked }] =
+  const [{ data: branches }, { data: employees }, { data: openEntries }, { data: everWorked }, { data: logins }] =
     await Promise.all([
       supabase.from("branches").select("*").returns<Branch[]>(),
       supabase.from("employees").select("*").order("full_name").returns<Employee[]>(),
@@ -40,6 +40,8 @@ export default async function TeamPage({
       supabase.from("time_entries").select("*").is("clock_out", null).returns<TimeEntry[]>(),
       // Anyone who has EVER clocked in cannot be deleted, only archived.
       supabase.from("time_entries").select("employee_id"),
+      // Each roster member's login and what it can open (staff / manager / owner).
+      supabase.from("app_users").select("employee_id, role").not("employee_id", "is", null),
     ]);
   const branchById = Object.fromEntries((branches ?? []).map((b) => [b.id, b]));
   const openByEmployee = new Map((openEntries ?? []).map((e) => [e.employee_id, e]));
@@ -156,6 +158,9 @@ export default async function TeamPage({
         <StaffManager
           branches={branches ?? []}
           employees={employees ?? []}
+          access={Object.fromEntries(
+            ((logins ?? []) as { employee_id: string; role: string }[]).map((l) => [l.employee_id, l.role])
+          )}
           withHours={Array.from(
             new Set(((everWorked ?? []) as { employee_id: string }[]).map((t) => t.employee_id))
           )}
