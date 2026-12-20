@@ -90,7 +90,7 @@ export function RoutineList({
                   {it.title}
                 </div>
                 <div className="text-[12px] text-inkMuted">{it.detail}</div>
-                {done && tick && !(it.key in over) && (
+                {done && tick && (
                   <div className="text-[11.5px] mt-0.5" style={{ color: "var(--accent)" }}>
                     Done by {tick.doneByName ?? "a manager"} · {fmt(tick.doneAt)}
                     {tick.note ? ` · "${tick.note}"` : ""}
