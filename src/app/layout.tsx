@@ -1,22 +1,38 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, Public_Sans, IBM_Plex_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 
-const fraunces = Fraunces({
-  subsets: ["latin"],
+// Fonts are stored in the app (src/app/fonts, from Fontsource, SIL Open Font
+// License) instead of downloaded from Google Fonts at build time, which
+// sometimes failed and broke the build.
+const fraunces = localFont({
   variable: "--font-fraunces",
-  weight: ["500", "600", "700"],
+  display: "swap",
+  src: [
+    { path: "./fonts/fraunces-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/fraunces-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/fraunces-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
 });
-const publicSans = Public_Sans({
-  subsets: ["latin"],
+const publicSans = localFont({
   variable: "--font-public-sans",
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  src: [
+    { path: "./fonts/public-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/public-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/public-sans-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/public-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
 });
-const plexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
+const plexMono = localFont({
   variable: "--font-plex-mono",
-  weight: ["400", "500", "600"],
+  display: "swap",
+  src: [
+    { path: "./fonts/ibm-plex-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/ibm-plex-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/ibm-plex-mono-latin-600-normal.woff2", weight: "600", style: "normal" },
+  ],
 });
 
 export const metadata: Metadata = {
