@@ -232,11 +232,9 @@ export async function loadMoney(): Promise<MoneyBoard> {
   ]);
   const floatOf = new Map((drawerRes.data ?? []).map((d: any) => [d.branch_id as string, num(d.float_amount)]));
   const moves = (moveRes.data ?? []) as any[];
-  const shopBranches = new Set([...(shopRes.data ?? []).map((r: any) => r.branch_id as string), ...floatOf.keys()]);
   const windowDays = Array.from({ length: DRAWER_DAYS + 7 }, (_, i) => addDays(from, i + 1)).filter((d) => d <= today);
 
   const drawers: DrawerView[] = branches
-    .filter((b) => shopBranches.has(b.id))
     .map((b) => {
       const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
       const shop = new Map<string, { cash: number; counted: number }>();
