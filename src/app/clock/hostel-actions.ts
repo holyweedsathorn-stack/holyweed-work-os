@@ -424,6 +424,41 @@ export async function checkOutGuest(
     : { ok: true, shareText };
 }
 
+/**
+ * Check out a PMS guest who has no open entry in the hostel log (checked in
+ * on the PMS itself, or marked in house there by an import). Only the PMS
+ * changes. Money owed asks first (call again with allowBalance); an early
+ * departure or a closed month has to be done in the PMS.
+ */
+export async function checkOutPmsBooking(
+  bookingId: string,
+  opts: { allowBalance?: boolean } = {}
+): Promise<PmsAwareResult> {
+  const guard = await requireEmployee("clock.checkOutPmsBooking");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!bookingId) return { ok: false, error: "Booking not found." };
+
+  const pms = await pmsSetStatus({ bookingId, action: "check_out", staffName: guard.fullName, allowBalance: opts.allowBalance === true });
+  if (!pms.ok && pms.code === "balance_due") return { ok: false, error: pms.message, balanceDue: pms.balance ?? 0 };
+  if (!pms.ok) return { ok: false, error: `PMS: ${pms.message}` };
+
+  const b = pms.booking;
+  const shareText = [
+    "👋 Check-out",
+    `Holy Hostel · ${fmtBkkDateTime(new Date())}`,
+    `Guest: ${b?.guestName || "—"}`,
+    b?.unit?.label ? `Room: ${b.unit.label}` : "",
+    b?.ref ? `PMS booking #${b.ref}` : "",
+    `By ${guard.fullName}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  revalidatePath("/clock");
+  revalidatePath("/hostel");
+  return { ok: true, shareText };
+}
+
 /** PMS answers that need a person (or the PMS itself) before the change can go through. */
 const BLOCKING = new Set<PmsErrorCode>(["early_departure", "month_closed"]);
 
@@ -477,7 +512,7 @@ export type PmsFrontDeskView =
       ok: true;
       date: string;
       arrivals: PmsBooking[];
-      inHouse: (PmsBooking & { inLog: boolean })[];
+      inHouse: (PmsBooking & { inLog: boolean; stayId: string | null })[];
     }
   | { ok: false; code: PmsErrorCode; error: string };
 
@@ -497,15 +532,17 @@ export async function listPmsFrontDesk(): Promise<PmsFrontDeskView> {
   const admin = createAdminClient();
   const ids = pms.inHouse.map((b) => b.id);
   const { data: linked } = ids.length
-    ? await admin.from("hostel_stays").select("pms_booking_id").eq("org_id", guard.orgId).in("pms_booking_id", ids)
-    : { data: [] as { pms_booking_id: string }[] };
+    ? await admin.from("hostel_stays").select("id, pms_booking_id, checked_out_at").eq("org_id", guard.orgId).in("pms_booking_id", ids)
+    : { data: [] as { id: string; pms_booking_id: string; checked_out_at: string | null }[] };
   const inLog = new Set((linked ?? []).map((r) => r.pms_booking_id as string));
+  // the open (not checked out) log entry for each booking, so a due-out guest can be checked out from "Today in the PMS"
+  const openStay = new Map((linked ?? []).filter((r) => !r.checked_out_at).map((r) => [r.pms_booking_id as string, r.id as string]));
 
   return {
     ok: true,
     date: pms.date,
     arrivals: pms.arrivals,
-    inHouse: pms.inHouse.map((b) => ({ ...b, inLog: inLog.has(b.id) })),
+    inHouse: pms.inHouse.map((b) => ({ ...b, inLog: inLog.has(b.id), stayId: openStay.get(b.id) ?? null })),
   };
 }
 

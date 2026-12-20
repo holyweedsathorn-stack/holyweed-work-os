@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { listPmsFrontDesk, type PmsFrontDeskView } from "@/app/clock/hostel-actions";
+import { checkOutGuest, checkOutPmsBooking, listPmsFrontDesk, type PmsAwareResult, type PmsFrontDeskView } from "@/app/clock/hostel-actions";
+import { requestLineShare } from "@/components/ShareToLine";
 import { HostelCheckinForm, type CheckinPrefill } from "@/components/HostelCheckinForm";
 import { paymentForPmsChannel, roomForPmsUnit, sourceForPmsChannel } from "@/lib/hostel-rooms";
 import type { PmsBooking } from "@/lib/pms";
@@ -30,9 +31,10 @@ function fmtDay(d: string) {
 }
 
 /**
- * Hostel section of the clock screen: bookings due to check in today,
- * straight from the Holy Hostel PMS (nothing else -- no late arrivals from
- * earlier days, no in-house or due-out guests). Tapping Check in opens the usual
+ * Hostel section of the clock screen: bookings due to check in today and
+ * guests due to check out (today, or overdue), straight from the Holy Hostel
+ * PMS (no late arrivals from earlier days). Check out goes through the hostel
+ * log entry when there is one, otherwise straight to the PMS. Tapping Check in opens the usual
  * check-in form filled in from the booking; submitting it also marks the
  * booking checked in on the PMS. Without the PMS link set up, this is just
  * the plain check-in form, same as before.
@@ -40,6 +42,8 @@ function fmtDay(d: string) {
 export function PmsFrontDesk() {
   const [view, setView] = useState<PmsFrontDeskView | null>(null);
   const [prefill, setPrefill] = useState<CheckinPrefill | null>(null);
+  const [busyOut, setBusyOut] = useState<string | null>(null);
+  const [outError, setOutError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     listPmsFrontDesk()
@@ -71,9 +75,38 @@ export function PmsFrontDesk() {
 
   if (view && !view.ok && view.code === "not_configured") return form;
 
-  // Only bookings due to arrive today: no late arrivals from earlier days,
-  // no in-house or due-out guests.
+  // Arrivals: only bookings due to arrive today (no late arrivals from earlier days).
   const arrivals = view?.ok ? view.arrivals.filter((b) => !b.late) : [];
+  // Departures: in-house guests whose check-out day is today or already passed.
+  const departures = view?.ok
+    ? view.inHouse.filter((b) => b.dueOut).sort((a, b) => a.checkOut.localeCompare(b.checkOut) || (a.guestName || "").localeCompare(b.guestName || ""))
+    : [];
+
+  async function checkOut(b: (typeof departures)[number]) {
+    const name = b.guestName || b.unit.label;
+    if (!confirm(`Check out ${name}?`)) return;
+    setBusyOut(b.id);
+    setOutError(null);
+    try {
+      const run = (allowBalance: boolean): Promise<PmsAwareResult> =>
+        b.stayId ? checkOutGuest(b.stayId, { allowBalance }) : checkOutPmsBooking(b.id, { allowBalance });
+      let res = await run(false);
+      if (!res.ok && res.balanceDue != null) {
+        const owed = `฿${res.balanceDue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+        if (!confirm(`${name} still owes ${owed} in the PMS.\n\nTake payment first, or check out anyway and leave the balance open?`)) return;
+        res = await run(true);
+      }
+      if (!res.ok) {
+        setOutError(res.error);
+        return;
+      }
+      if (res.warning) setOutError(res.warning);
+      if (res.shareText) requestLineShare({ files: [], text: res.shareText, title: "Checked out ✅ Now send it to the LINE report group." });
+      load();
+    } finally {
+      setBusyOut(null);
+    }
+  }
 
   return (
     <>
@@ -82,7 +115,7 @@ export function PmsFrontDesk() {
           <h2 className="font-display text-[15px] font-semibold">Today in the PMS</h2>
           {view?.ok && (
             <span className="text-[12px] text-inkMuted">
-              {arrivals.length} to arrive
+              {arrivals.length} to arrive · {departures.length} to check out
             </span>
           )}
         </div>
@@ -135,6 +168,60 @@ export function PmsFrontDesk() {
                       </button>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="text-[12px] font-semibold text-inkMuted mb-2">Checking out</div>
+              {outError && (
+                <div
+                  className="rounded-[9px] px-3 py-2 mb-2 text-[12.5px] font-medium"
+                  style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
+                >
+                  {outError}
+                </div>
+              )}
+              {departures.length === 0 ? (
+                <p className="text-[13px] text-inkMuted m-0">No check-outs left today.</p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {departures.map((b) => {
+                    const overdue = view.ok && b.checkOut < view.date;
+                    return (
+                      <div
+                        key={b.id}
+                        className="rounded-[11px] p-3 flex items-center gap-3"
+                        style={{ border: "1px solid var(--line-strong)" }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13.5px] font-semibold truncate">
+                            {b.guestName || "Guest"}
+                            {b.guests > 1 ? <span className="text-inkMuted font-normal"> · {b.guests} guests</span> : null}
+                          </div>
+                          <div className="text-[11.5px] text-inkMuted">
+                            {b.unit.label} · {fmtDay(b.checkIn)} → {fmtDay(b.checkOut)} · {b.channelLabel || "—"} · #{b.ref}
+                          </div>
+                          {(overdue || b.balance > 0) && (
+                            <div className="text-[11.5px] font-semibold mt-0.5" style={{ color: "var(--critical)" }}>
+                              {overdue ? `Was due out ${fmtDay(b.checkOut)}` : ""}
+                              {overdue && b.balance > 0 ? " · " : ""}
+                              {b.balance > 0 ? `Owes ฿${b.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : ""}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => checkOut(b)}
+                          disabled={busyOut !== null}
+                          className="rounded-[10px] px-4 text-[13px] font-bold disabled:opacity-60 flex-none"
+                          style={{ border: "1.5px solid var(--accent)", color: "var(--accent)", minHeight: 44 }}
+                        >
+                          {busyOut === b.id ? "…" : "Check out"}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
