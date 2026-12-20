@@ -101,7 +101,9 @@ export async function fillDailySalesFromSnapshots(
       branch_id: branchId,
       sale_date: date,
       revenue,
-      gross_sales: s.sales,
+      // Silom's dashboard "Sales" is already after discounts (it matches the
+      // export's net per day), so gross is that plus the discount.
+      gross_sales: revenue + Number(s.discount ?? 0),
       discount: s.discount,
       profit: s.profit,
       cost: s.profit != null ? Math.max(0, revenue - Number(s.profit)) : null,
