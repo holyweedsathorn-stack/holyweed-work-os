@@ -3,7 +3,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  addChecklistItem,
   prepareReferencePhoto,
+  removeChecklistItem,
   setReferencePhoto,
   testTaskPhoto,
   updateChecklistItem,
@@ -26,6 +28,12 @@ type Setup = Extract<ChecklistSetup, { checklists: unknown }>["checklists"];
 export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
   const router = useRouter();
   const [data, setData] = useState(checklists);
+  // A task added on the server shows up after refresh: take the new list.
+  const [seen, setSeen] = useState(checklists);
+  if (seen !== checklists) {
+    setSeen(checklists);
+    setData(checklists);
+  }
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
@@ -46,6 +54,55 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
   }
 
   const [refBusy, setRefBusy] = useState<string | null>(null);
+  // Editing a task's name / group / description, or adding one to a checklist.
+  const [editing, setEditing] = useState<{ id: string; title: string; section: string; standard: string } | null>(null);
+  const [adding, setAdding] = useState<{ checklistId: string; title: string; section: string; standard: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function saveEdit() {
+    if (!editing) return;
+    setSaving(true);
+    setError(null);
+    const res = await updateChecklistItem(editing.id, {
+      title: editing.title,
+      section: editing.section,
+      standard: editing.standard,
+    });
+    setSaving(false);
+    if (!res.ok) return setError(res.error);
+    const e = editing;
+    setData((prev) =>
+      prev.map((c) => ({
+        ...c,
+        items: c.items.map((it) =>
+          it.id === e.id ? { ...it, title: e.title.trim(), section: e.section.trim(), standard: e.standard.trim() || null } : it
+        ),
+      }))
+    );
+    setEditing(null);
+    router.refresh();
+  }
+
+  async function removeTask(itemId: string, title: string) {
+    if (!window.confirm(`Remove "${title}"? Staff won't see it from their next checklist. Past checklists keep it.`)) return;
+    setError(null);
+    const res = await removeChecklistItem(itemId);
+    if (!res.ok) return setError(res.error);
+    setData((prev) => prev.map((c) => ({ ...c, items: c.items.filter((it) => it.id !== itemId) })));
+    setEditing(null);
+    router.refresh();
+  }
+
+  async function saveNew() {
+    if (!adding) return;
+    setSaving(true);
+    setError(null);
+    const res = await addChecklistItem(adding);
+    setSaving(false);
+    if (!res.ok) return setError(res.error);
+    setAdding(null);
+    router.refresh();
+  }
   const [testing, setTesting] = useState<string | null>(null);
   const [tests, setTests] = useState<Record<string, { verdict: string; reason: string; preview: string }>>({});
 
@@ -153,8 +210,81 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
               <div className="flex flex-col mt-1">
                 {c.items.map((it) => (
                   <div key={it.id} className="py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
-                    <div className="text-[13px] font-semibold">{it.title}</div>
-                    <div className="text-[11.5px] text-inkMuted mb-1.5">{it.section}</div>
+                    {editing?.id === it.id ? (
+                      <div className="flex flex-col gap-1.5 mb-2">
+                        <label className="text-[11.5px] text-inkMuted">
+                          Task name
+                          <input
+                            value={editing.title}
+                            onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                            maxLength={120}
+                            className="block w-full rounded-[8px] border px-2.5 py-1.5 text-[13px] mt-0.5"
+                            style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                          />
+                        </label>
+                        <label className="text-[11.5px] text-inkMuted">
+                          Group
+                          <input
+                            value={editing.section}
+                            onChange={(e) => setEditing({ ...editing, section: e.target.value })}
+                            list={`sections-${c.id}`}
+                            maxLength={80}
+                            className="block w-full rounded-[8px] border px-2.5 py-1.5 text-[13px] mt-0.5"
+                            style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                          />
+                        </label>
+                        <label className="text-[11.5px] text-inkMuted">
+                          What to do (staff see this; the AI uses it to check photos)
+                          <textarea
+                            value={editing.standard}
+                            onChange={(e) => setEditing({ ...editing, standard: e.target.value })}
+                            maxLength={500}
+                            rows={2}
+                            className="block w-full rounded-[8px] border px-2.5 py-1.5 text-[13px] mt-0.5"
+                            style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                          />
+                        </label>
+                        <div className="flex gap-2 items-center">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void saveEdit()}
+                            className="rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold text-white"
+                            style={{ background: "var(--accent)", opacity: saving ? 0.6 : 1 }}
+                          >
+                            {saving ? "Saving…" : "Save"}
+                          </button>
+                          <button type="button" onClick={() => setEditing(null)} className="text-[12.5px] font-semibold text-inkSecondary px-2">
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeTask(it.id, it.title)}
+                            className="ml-auto text-[12.5px] font-semibold"
+                            style={{ color: "var(--critical)" }}
+                          >
+                            Remove task
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-semibold">{it.title}</div>
+                          <div className="text-[11.5px] text-inkMuted">{it.section}</div>
+                          {it.standard && <div className="text-[11.5px] text-inkSecondary mb-1.5">{it.standard}</div>}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ id: it.id, title: it.title, section: it.section, standard: it.standard ?? "" })}
+                          className="text-[12px] font-semibold flex-none"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+                    <div className="mb-1.5" />
                     <div className="flex flex-wrap gap-1.5">
                       {CODES.map((code) => {
                         const on = it.shifts.includes(code);
@@ -276,6 +406,66 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
                     )}
                   </div>
                 ))}
+                <datalist id={`sections-${c.id}`}>
+                  {Array.from(new Set(c.items.map((it) => it.section))).map((sec) => (
+                    <option key={sec} value={sec} />
+                  ))}
+                </datalist>
+                {adding?.checklistId === c.id ? (
+                  <div className="flex flex-col gap-1.5 py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
+                    <div className="text-[13px] font-semibold">New task</div>
+                    <input
+                      value={adding.title}
+                      onChange={(e) => setAdding({ ...adding, title: e.target.value })}
+                      placeholder="Task name, e.g. Wipe 2nd floor tables"
+                      maxLength={120}
+                      className="rounded-[8px] border px-2.5 py-1.5 text-[13px]"
+                      style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                    />
+                    <input
+                      value={adding.section}
+                      onChange={(e) => setAdding({ ...adding, section: e.target.value })}
+                      list={`sections-${c.id}`}
+                      placeholder="Group (pick one or type a new one)"
+                      maxLength={80}
+                      className="rounded-[8px] border px-2.5 py-1.5 text-[13px]"
+                      style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                    />
+                    <textarea
+                      value={adding.standard}
+                      onChange={(e) => setAdding({ ...adding, standard: e.target.value })}
+                      placeholder="What to do (optional)"
+                      maxLength={500}
+                      rows={2}
+                      className="rounded-[8px] border px-2.5 py-1.5 text-[13px]"
+                      style={{ borderColor: "var(--line-strong)", background: "var(--surface)", color: "var(--ink)" }}
+                    />
+                    <div className="text-[11.5px] text-inkMuted">Starts on all three shifts — untick the ones it isn&apos;t on after saving.</div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void saveNew()}
+                        className="rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold text-white"
+                        style={{ background: "var(--accent)", opacity: saving ? 0.6 : 1 }}
+                      >
+                        {saving ? "Adding…" : "Add task"}
+                      </button>
+                      <button type="button" onClick={() => setAdding(null)} className="text-[12.5px] font-semibold text-inkSecondary px-2">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAdding({ checklistId: c.id, title: "", section: c.items[c.items.length - 1]?.section ?? "", standard: "" })}
+                    className="self-start mt-2 rounded-[8px] px-3 py-1.5 text-[12.5px] font-semibold"
+                    style={{ border: "1px dashed var(--accent)", color: "var(--accent)" }}
+                  >
+                    + Add task
+                  </button>
+                )}
               </div>
             )}
           </div>

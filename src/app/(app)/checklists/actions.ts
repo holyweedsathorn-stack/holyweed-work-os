@@ -329,7 +329,15 @@ export type ChecklistSetup =
       checklists: {
         id: string;
         title: string;
-        items: { id: string; section: string; title: string; shifts: ShiftCode[]; optional: boolean; referenceUrl: string | null }[];
+        items: {
+          id: string;
+          section: string;
+          title: string;
+          standard: string | null;
+          shifts: ShiftCode[];
+          optional: boolean;
+          referenceUrl: string | null;
+        }[];
       }[];
     }
   | { error: string };
@@ -343,10 +351,10 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
     admin.from("shift_checklist_items").select(cols).eq("org_id", guard.orgId).eq("active", true).order("sort_order");
   const [{ data: lists }, withRef] = await Promise.all([
     admin.from("shift_checklists").select("id, title, sort_order").eq("org_id", guard.orgId).eq("active", true).order("sort_order"),
-    itemQuery("id, checklist_id, section, title, shifts, optional, sort_order, reference_photo_path"),
+    itemQuery("id, checklist_id, section, title, standard, shifts, optional, sort_order, reference_photo_path"),
   ]);
   const { data: items } = withRef.error
-    ? await itemQuery("id, checklist_id, section, title, shifts, optional, sort_order")
+    ? await itemQuery("id, checklist_id, section, title, standard, shifts, optional, sort_order")
     : withRef;
   const refPaths = (items ?? []).map((i: any) => i.reference_photo_path as string | null).filter((p): p is string => !!p);
   const { data: refSigned } = refPaths.length
@@ -363,6 +371,7 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
           id: i.id as string,
           section: i.section as string,
           title: i.title as string,
+          standard: (i.standard as string | null) ?? null,
           shifts: SHIFT_CODES.filter((c) => ((i.shifts as string[]) ?? SHIFT_CODES).includes(c)),
           optional: !!i.optional,
           referenceUrl: i.reference_photo_path ? refUrl.get(i.reference_photo_path) ?? null : null,
@@ -378,11 +387,22 @@ export async function loadChecklistSetup(): Promise<ChecklistSetup> {
  */
 export async function updateChecklistItem(
   itemId: string,
-  patch: { shifts?: ShiftCode[]; optional?: boolean }
+  patch: { shifts?: ShiftCode[]; optional?: boolean; title?: string; standard?: string | null; section?: string }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const guard = await requireManager("checklists.updateItem");
   if (!guard.ok) return { ok: false, error: guard.error };
-  const update: { shifts?: ShiftCode[]; optional?: boolean } = {};
+  const update: { shifts?: ShiftCode[]; optional?: boolean; title?: string; standard?: string | null; section?: string } = {};
+  if (typeof patch.title === "string") {
+    const title = patch.title.trim().slice(0, 120);
+    if (!title) return { ok: false, error: "A task needs a name." };
+    update.title = title;
+  }
+  if (typeof patch.section === "string") {
+    const section = patch.section.trim().slice(0, 80);
+    if (!section) return { ok: false, error: "A task needs a group." };
+    update.section = section;
+  }
+  if (patch.standard !== undefined) update.standard = (patch.standard ?? "").trim().slice(0, 500) || null;
   if (patch.shifts) {
     const shifts = SHIFT_CODES.filter((c) => patch.shifts!.includes(c));
     if (shifts.length === 0) return { ok: false, error: "A task needs at least one shift." };
@@ -487,4 +507,73 @@ export async function testTaskPhoto(
   } finally {
     await admin.storage.from("checklist-photos").remove([path]);
   }
+}
+
+/**
+ * Add a task to a checklist, at the end of its group. Starts on every shift;
+ * change the shifts afterwards. Managers only.
+ */
+export async function addChecklistItem(input: {
+  checklistId: string;
+  section: string;
+  title: string;
+  standard?: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.addItem");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const title = String(input.title || "").trim().slice(0, 120);
+  const section = String(input.section || "").trim().slice(0, 80);
+  if (!title) return { ok: false, error: "Give the task a name." };
+  if (!section) return { ok: false, error: "Choose or type a group for the task." };
+  const admin = createAdminClient();
+  const { data: list } = await admin
+    .from("shift_checklists")
+    .select("id")
+    .eq("id", input.checklistId)
+    .eq("org_id", guard.orgId)
+    .maybeSingle();
+  if (!list) return { ok: false, error: "That checklist no longer exists." };
+  const { data: last } = await admin
+    .from("shift_checklist_items")
+    .select("sort_order")
+    .eq("checklist_id", input.checklistId)
+    .order("sort_order", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const { error } = await admin.from("shift_checklist_items").insert({
+    org_id: guard.orgId,
+    checklist_id: input.checklistId,
+    section,
+    title,
+    standard: String(input.standard || "").trim().slice(0, 500) || null,
+    sort_order: ((last as any)?.sort_order ?? 0) + 1,
+    shifts: SHIFT_CODES,
+    optional: false,
+    active: true,
+  });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/checklists");
+  revalidatePath("/tasks");
+  revalidatePath("/clock");
+  return { ok: true };
+}
+
+/**
+ * Remove a task. It's hidden, not deleted, so checklists already submitted
+ * and the KPI history keep it. Managers only.
+ */
+export async function removeChecklistItem(itemId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.removeItem");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("shift_checklist_items")
+    .update({ active: false })
+    .eq("id", itemId)
+    .eq("org_id", guard.orgId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/checklists");
+  revalidatePath("/tasks");
+  revalidatePath("/clock");
+  return { ok: true };
 }
