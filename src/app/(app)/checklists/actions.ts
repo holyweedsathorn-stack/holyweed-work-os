@@ -1,9 +1,10 @@
 "use server";
 
+import { addDays } from "@/lib/types";
 import { revalidatePath } from "next/cache";
 import { requireManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { computeChecklistKpi, type EmployeeKpi, type RosteredShift, type SubmissionLite } from "@/lib/checklist-kpi";
+import { computeChecklistKpi, type ClockInLite, type EmployeeKpi, type RosteredShift, type SubmissionLite } from "@/lib/checklist-kpi";
 import type { ShiftCode, ShiftType } from "@/lib/shifts";
 
 export type KpiRow = EmployeeKpi & { name: string; branchName: string };
@@ -84,7 +85,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
   const { start, end } = monthRange(month);
   const today = bangkokToday();
 
-  const [checklists, { data: shiftRows }, { data: subRows }, { data: types }, { data: branches }, { data: emps }] =
+  const [checklists, { data: shiftRows }, { data: subRows }, { data: types }, { data: branches }, { data: emps }, { data: clockRows }] =
     await Promise.all([
       loadChecklistShifts(guard.orgId),
       admin.from("shifts").select("employee_id, branch_id, shift_date, shift_type").eq("org_id", guard.orgId).gte("shift_date", start).lt("shift_date", end),
@@ -98,6 +99,13 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
       admin.from("shift_types").select("*").eq("org_id", guard.orgId),
       admin.from("branches").select("id, name, slug").eq("org_id", guard.orgId),
       admin.from("employees").select("id, full_name, branch_id").eq("org_id", guard.orgId),
+      // A day either side: a shift's clock-in can fall on the neighbouring date.
+      admin
+        .from("time_entries")
+        .select("employee_id, clock_in")
+        .eq("org_id", guard.orgId)
+        .gte("clock_in", `${addDays(start, -1)}T00:00:00+07:00`)
+        .lt("clock_in", `${addDays(end, 1)}T00:00:00+07:00`),
     ]);
 
   const branchName = new Map((branches ?? []).map((b: any) => [b.id as string, b.name as string]));
@@ -117,6 +125,7 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
   const kpiMap = computeChecklistKpi({
     shifts: (shiftRows ?? []) as RosteredShift[],
     submissions: subs,
+    clockIns: (clockRows ?? []) as ClockInLite[],
     shiftTypes: (types ?? []) as ShiftType[],
     checklists,
   });
