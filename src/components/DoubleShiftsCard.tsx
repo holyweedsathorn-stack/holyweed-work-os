@@ -60,7 +60,14 @@ export async function DoubleShiftsCard({
   const branchName = new Map(branches.map((b) => [b.id, b.name]));
   const now = Date.now();
 
-  const clockInFor = (s: ShiftRow) => {
+  const startOf = (s: ShiftRow) => {
+    const type = typeFor(types, s.shift_type, s.branch_id);
+    return type ? shiftWindow(s.shift_date, type).startsAt.getTime() : null;
+  };
+
+  // A clock-in counts for one shift only: of the person's shifts that day
+  // whose window it falls in, the one starting nearest to it.
+  const clockInFor = (s: ShiftRow, sameDay: ShiftRow[]) => {
     const type = typeFor(types, s.shift_type, s.branch_id);
     if (!type) return { label: s.shift_type, status: "unknown" as const, at: null };
     const { startsAt, endsAt } = shiftWindow(s.shift_date, type);
@@ -70,7 +77,12 @@ export async function DoubleShiftsCard({
       .map((e) => e.clock_in)
       .filter((t) => {
         const ms = new Date(t).getTime();
-        return ms >= startsAt.getTime() - EARLY_HOURS * 3600000 && ms < endsAt.getTime();
+        if (ms < startsAt.getTime() - EARLY_HOURS * 3600000 || ms >= endsAt.getTime()) return false;
+        const mine = Math.abs(ms - startsAt.getTime());
+        return sameDay.every((o) => {
+          const os = startOf(o);
+          return o === s || os == null || mine <= Math.abs(ms - os);
+        });
       })
       .sort()[0];
     return { label: type.label, status: hit ? ("in" as const) : ("none" as const), at: hit ?? null };
@@ -98,7 +110,7 @@ export async function DoubleShiftsCard({
               </div>
               <div className="flex flex-col gap-1.5 mt-1.5">
                 {list.map((s) => {
-                  const c = clockInFor(s);
+                  const c = clockInFor(s, list);
                   return (
                     <div key={s.shift_type} className="flex flex-wrap items-center gap-2 text-[12.5px]">
                       <span className="w-[150px]">
