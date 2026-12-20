@@ -68,6 +68,11 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   if (!photo.type.startsWith("image/")) return { ok: false, error: "The report must be a photo." };
   if (photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
 
+  const cashPhoto = formData.get("cash_photo");
+  if (!(cashPhoto instanceof File) || cashPhoto.size === 0) return { ok: false, error: "Take or upload a photo of the counted cash." };
+  if (!cashPhoto.type.startsWith("image/")) return { ok: false, error: "The cash count must be a photo." };
+  if (cashPhoto.size > 10 * 1024 * 1024) return { ok: false, error: "The cash photo is too big (10MB max)." };
+
   const notes = String(formData.get("notes") ?? "").trim().slice(0, 1000) || null;
 
   const admin = createAdminClient();
@@ -80,11 +85,19 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
     .from(SHOP_SALES_BUCKET)
     .upload(photoPath, photo, { contentType: photo.type || "image/jpeg" });
   if (upError) return { ok: false, error: upError.message };
+  const cashPhotoPath = `${guard.orgId}/${branchId}/${saleDate}/cash-${crypto.randomUUID()}.jpg`;
+  const { error: cashUpError } = await admin.storage
+    .from(SHOP_SALES_BUCKET)
+    .upload(cashPhotoPath, cashPhoto, { contentType: cashPhoto.type || "image/jpeg" });
+  if (cashUpError) {
+    await admin.storage.from(SHOP_SALES_BUCKET).remove([photoPath]);
+    return { ok: false, error: cashUpError.message };
+  }
 
   // A correction replaces the earlier photo; remove it once the new row is in.
   const { data: previous } = await admin
     .from("shop_sales_log")
-    .select("report_photo_path")
+    .select("report_photo_path, cash_photo_path")
     .eq("branch_id", branchId)
     .eq("sale_date", saleDate)
     .maybeSingle();
@@ -100,6 +113,7 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
       delivery,
       cash_counted: cashCounted,
       report_photo_path: photoPath,
+      cash_photo_path: cashPhotoPath,
       notes,
       recorded_by_employee_id: guard.employeeId,
       recorded_by_name: guard.fullName,
@@ -108,12 +122,13 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
     { onConflict: "branch_id,sale_date" }
   );
   if (error) {
-    await admin.storage.from(SHOP_SALES_BUCKET).remove([photoPath]);
+    await admin.storage.from(SHOP_SALES_BUCKET).remove([photoPath, cashPhotoPath]);
     return { ok: false, error: error.message };
   }
-  if (previous?.report_photo_path && previous.report_photo_path !== photoPath) {
-    await admin.storage.from(SHOP_SALES_BUCKET).remove([previous.report_photo_path as string]);
-  }
+  const oldPhotos = [previous?.report_photo_path, previous?.cash_photo_path].filter(
+    (p): p is string => typeof p === "string" && p !== photoPath && p !== cashPhotoPath
+  );
+  if (oldPhotos.length) await admin.storage.from(SHOP_SALES_BUCKET).remove(oldPhotos);
 
   // Fill sales_daily only while Silom hasn't supplied that day.
   const { data: existing } = await admin

@@ -20,6 +20,7 @@ type StaffRow = Amounts & {
   sale_date: string;
   cash_counted: number;
   report_photo_path: string;
+  cash_photo_path: string | null;
   notes: string | null;
   recorded_by_name: string;
 };
@@ -61,7 +62,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
   const [{ data: staffRaw, error }, { data: silomRaw }] = await Promise.all([
     supabase
       .from("shop_sales_log")
-      .select("branch_id, sale_date, cash, card, promptpay, delivery, cash_counted, report_photo_path, notes, recorded_by_name")
+      .select("branch_id, sale_date, cash, card, promptpay, delivery, cash_counted, report_photo_path, cash_photo_path, notes, recorded_by_name")
       .in("branch_id", branchIds)
       .gte("sale_date", from)
       .order("sale_date", { ascending: false })
@@ -108,7 +109,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
     })
     .sort((a, b) => (a.date === b.date ? a.branchId.localeCompare(b.branchId) : b.date.localeCompare(a.date)));
 
-  const paths = staff.map((r) => r.report_photo_path);
+  const paths = staff.flatMap((r) => (r.cash_photo_path ? [r.report_photo_path, r.cash_photo_path] : [r.report_photo_path]));
   const photoUrl = new Map<string, string>();
   if (paths.length) {
     const { data: signed } = await createAdminClient().storage.from(SHOP_SALES_BUCKET).createSignedUrls(paths, 60 * 30);
@@ -175,6 +176,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
     }
 
     const photo = s ? photoUrl.get(s.report_photo_path) : undefined;
+    const cashPhoto = s?.cash_photo_path ? photoUrl.get(s.cash_photo_path) : undefined;
     return (
       <tr key={`${branchId}|${date}`} style={{ borderTop: "1px solid var(--line)" }}>
         <td className="py-2 pr-2 whitespace-nowrap">{fmtDay(date)}</td>
@@ -189,10 +191,15 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
         <td className="py-2 text-right whitespace-nowrap">
           {photo ? (
             <a href={photo} target="_blank" rel="noreferrer" className="font-semibold" style={{ color: "var(--accent)" }}>
-              Photo
+              Report
             </a>
           ) : (
             <span className="text-inkMuted">—</span>
+          )}
+          {cashPhoto && (
+            <a href={cashPhoto} target="_blank" rel="noreferrer" className="block font-semibold" style={{ color: "var(--accent)" }}>
+              Cash
+            </a>
           )}
           {s?.notes && <div className="text-[11px] text-inkMuted max-w-[160px] ml-auto">{s.notes}</div>}
         </td>
@@ -209,7 +216,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
         </span>
       </div>
       <p className="text-[12.5px] text-inkMuted mb-3">
-        Staff log the Silom totals, the cash counted in the drawer and a photo of the report at closing. Silom counts as
+        Staff log the Silom totals, the cash counted in the drawer and a photo of the report and of the counted cash at closing. Silom counts as
         the official figure once imported; until then the staff figures are used. Cash count compares the drawer with
         Silom&apos;s cash. Differences up to {baht(SHOP_SALES_TOLERANCE)} are ignored.
       </p>
@@ -226,7 +233,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
                 <th className="pb-1.5 pr-2 font-semibold text-right">Silom</th>
                 <th className="pb-1.5 pr-2 font-semibold text-right">Status</th>
                 <th className="pb-1.5 pr-2 font-semibold text-right">Cash count</th>
-                <th className="pb-1.5 font-semibold text-right">Report</th>
+                <th className="pb-1.5 font-semibold text-right">Photos</th>
               </tr>
             </thead>
             <tbody>{body}</tbody>
