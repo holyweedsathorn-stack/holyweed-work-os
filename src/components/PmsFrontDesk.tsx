@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { checkOutGuest, checkOutPmsBooking, listPmsFrontDesk, type PmsAwareResult, type PmsFrontDeskView } from "@/app/clock/hostel-actions";
+import { checkOutGuest, checkOutPmsBooking, listPmsFrontDesk, undoGuestCheckIn, type PmsAwareResult, type PmsFrontDeskView } from "@/app/clock/hostel-actions";
 import { requestLineShare } from "@/components/ShareToLine";
 import { HostelCheckinForm, type CheckinPrefill } from "@/components/HostelCheckinForm";
 import { paymentForPmsChannel, roomForPmsUnit, sourceForPmsChannel } from "@/lib/hostel-rooms";
@@ -81,6 +81,25 @@ export function PmsFrontDesk() {
   const departures = view?.ok
     ? view.inHouse.filter((b) => b.dueOut).sort((a, b) => a.checkOut.localeCompare(b.checkOut) || (a.guestName || "").localeCompare(b.guestName || ""))
     : [];
+
+  async function undoIn(b: (typeof departures)[number]) {
+    const name = b.guestName || b.unit.label;
+    if (
+      !confirm(
+        `Undo check-in for ${name}?\n\nThe guest goes back to "not checked in" in the PMS and shows under Arriving again.${b.stayId ? " Their hostel log entry is removed, with its photos." : ""} Payments are not changed.`
+      )
+    )
+      return;
+    setBusyOut(b.id);
+    setOutError(null);
+    try {
+      const res = await undoGuestCheckIn(b.stayId ? { stayId: b.stayId } : { bookingId: b.id });
+      if (!res.ok) setOutError(res.error);
+      load();
+    } finally {
+      setBusyOut(null);
+    }
+  }
 
   async function checkOut(b: (typeof departures)[number]) {
     const name = b.guestName || b.unit.label;
@@ -210,6 +229,15 @@ export function PmsFrontDesk() {
                             </div>
                           )}
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => undoIn(b)}
+                          disabled={busyOut !== null}
+                          className="rounded-[10px] px-3 text-[12px] font-semibold disabled:opacity-60 flex-none"
+                          style={{ color: "var(--ink-secondary)", minHeight: 44 }}
+                        >
+                          Undo check-in
+                        </button>
                         <button
                           type="button"
                           onClick={() => checkOut(b)}

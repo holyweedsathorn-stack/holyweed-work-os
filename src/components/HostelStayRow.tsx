@@ -7,6 +7,7 @@ import { fmtTimeBKK, fmtDateBKK, initials } from "@/lib/types";
 import { compressImage } from "@/lib/compress-image";
 import {
   checkOutGuest,
+  undoGuestCheckIn,
   extendHostelStay,
   refreshHostelPhotoUrl,
   retryPmsSync,
@@ -124,6 +125,26 @@ export function HostelStayRow({
     if (!confirm(`Check out ${stay.guestName || roomLabel}?`)) return;
     start(async () => {
       await withBalanceCheck((allowBalance) => checkOutGuest(stay.id, { allowBalance }));
+    });
+  }
+
+  /** Checked in by mistake (wrong guest, or marked in house by a PMS import): back to "not checked in". */
+  function undoCheckIn() {
+    const name = stay.guestName || roomLabel;
+    if (
+      !confirm(
+        `Undo check-in for ${name}?\n\nThe guest goes back to "not checked in" in the PMS and shows again under Arriving in "Today in the PMS". This entry leaves the hostel log, with its photos. Payments are not changed.`
+      )
+    )
+      return;
+    start(async () => {
+      const res = await undoGuestCheckIn({ stayId: stay.id });
+      if (!res.ok) {
+        alert(res.error ?? "Something went wrong.");
+        return;
+      }
+      router.refresh();
+      onChanged?.();
     });
   }
 
@@ -530,6 +551,17 @@ export function HostelStayRow({
                 style={{ color: "var(--critical)" }}
               >
                 {working ? "…" : "Cancel booking"}
+              </button>
+            )}
+            {showCheckout && !stay.checkedOutAt && (
+              <button
+                type="button"
+                disabled={working}
+                onClick={undoCheckIn}
+                className="text-[12px] font-semibold"
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                {working ? "…" : "Undo check-in"}
               </button>
             )}
             {showCheckout && !stay.checkedOutAt && (

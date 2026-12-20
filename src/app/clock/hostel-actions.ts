@@ -8,7 +8,7 @@ import { notifyManagers } from "@/lib/notify";
 import { findHostelRoom } from "@/lib/hostel-rooms";
 import { addDays } from "@/lib/types";
 import { pmsExtend, pmsFrontDesk, pmsSetStatus, pmsWalkIn, type PmsBooking, type PmsErrorCode } from "@/lib/pms";
-import { bangkokDate, cancelStay, pushStayToPms, syncHostelWithPms } from "@/lib/hostel-pms-sync";
+import { bangkokDate, cancelStay, pushStayToPms, syncHostelWithPms, takeOverPmsStay, undoCheckIn } from "@/lib/hostel-pms-sync";
 
 const BUCKET = "hostel-checkins";
 const SIGNED_URL_TTL = 60 * 10; // 10 minutes, same as the other photo logs.
@@ -215,6 +215,10 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
     if (pms.ok) {
       pmsBookingId = pms.booking.id;
       pmsRef = pms.booking.ref;
+      // Matched a guest the PMS already had in house (same name): this check-in replaces the
+      // entry the log copied from the PMS for that booking, so the guest isn't listed twice.
+      const clash = await takeOverPmsStay(admin, guard.orgId, pmsBookingId, stayId);
+      if (clash) return { ok: false, error: clash };
     } else if (WALK_IN_BLOCKING.has(pms.code)) {
       return { ok: false, error: `PMS: ${pms.message}` };
     } else if (pms.code !== "not_configured") {
@@ -457,6 +461,21 @@ export async function checkOutPmsBooking(
   revalidatePath("/clock");
   revalidatePath("/hostel");
   return { ok: true, shareText };
+}
+
+/**
+ * "Undo check-in" next to Check out: the guest goes back to not checked in on the PMS (an arrival
+ * again in "Today in the PMS") and leaves the hostel log. stayId for a log entry, or bookingId for
+ * a PMS guest with no log entry.
+ */
+export async function undoGuestCheckIn(ids: { stayId?: string | null; bookingId?: string | null }): Promise<Result> {
+  const guard = await requireEmployee("clock.undoGuestCheckIn");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const res = await undoCheckIn(createAdminClient(), guard.orgId, ids, guard.fullName);
+  if (!res.ok) return res;
+  revalidatePath("/clock");
+  revalidatePath("/hostel");
+  return { ok: true };
 }
 
 /** PMS answers that need a person (or the PMS itself) before the change can go through. */
