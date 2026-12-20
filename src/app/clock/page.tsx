@@ -25,6 +25,8 @@ import { ExpenseForm } from "@/components/ExpenseForm";
 import { listRecentExpenses } from "@/app/clock/expense-actions";
 import { ShopSalesForm } from "@/components/ShopSalesForm";
 import { getMyShopSales } from "@/app/clock/shop-sales-actions";
+import { getCashOutSetup } from "@/app/clock/cash-out-actions";
+import { CashOutForm } from "@/components/CashOutForm";
 import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
@@ -77,10 +79,11 @@ export default async function ClockPage({
   const bangkokHour = Number(
     new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", hourCycle: "h23" }).format(new Date())
   );
-  const [shiftChecklists, expenses, shopSales] = await Promise.all([
+  const [shiftChecklists, expenses, shopSales, cashOut] = await Promise.all([
     getMyShiftChecklists(),
     tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
     tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
+    tab === "shift" && !me.is_maintenance ? getCashOutSetup() : Promise.resolve(null),
   ]);
 
   const { data: employee } = await supabase
@@ -300,6 +303,7 @@ export default async function ClockPage({
                 recent={shopSales.recent}
               />
             )}
+            {open && cashOut?.ok && <CashOutForm setup={cashOut} today={today} bangkokHour={bangkokHour} />}
           </>
         )}
 

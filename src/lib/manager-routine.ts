@@ -30,8 +30,8 @@ export const ROUTINE: RoutineItem[] = [
     cadence: "daily",
     title: "Check cash drawer counts against POS",
     detail: "Both shops: the staff end-of-day cash count vs Silom POS sales. Follow up any difference.",
-    href: "/import",
-    linkLabel: "Sales check",
+    href: "/money",
+    linkLabel: "Cash drawers",
   },
   {
     key: "d-lowstock",
@@ -70,8 +70,8 @@ export const ROUTINE: RoutineItem[] = [
     cadence: "weekly",
     title: "Reconcile this week's bank transfers",
     detail: "Bank A (incoming) to Bank B (operations). Transfers are never revenue.",
-    href: "/reconciliation",
-    linkLabel: "Reconciliation",
+    href: "/money",
+    linkLabel: "Cash & banks",
   },
   {
     key: "w-inventory",
