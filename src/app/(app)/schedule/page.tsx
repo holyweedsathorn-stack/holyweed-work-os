@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Topbar } from "@/components/Topbar";
 import { Icon } from "@/components/Icons";
 import { ScheduleGrid } from "@/components/ScheduleGrid";
+import { DoubleShiftsCard } from "@/components/DoubleShiftsCard";
 import { ScheduleControls } from "@/components/ScheduleControls";
 import {
   addDays,
@@ -207,6 +208,7 @@ export default async function SchedulePage({
           </div>
         ) : (
           <>
+            <DoubleShiftsCard branches={branches ?? []} employees={employees ?? []} types={allTypes} />
             <ScheduleGrid
               employees={roster}
               branches={branches ?? []}

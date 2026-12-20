@@ -76,6 +76,16 @@ export function ScheduleGrid({
     return m;
   }, [shifts]);
 
+  // Days with more than one shift for a person. The cell can only hold one,
+  // so these are shown as a warning until a manager sorts them out (picking
+  // a shift in the cell replaces both; the Double shifts card removes one).
+  const doubles = useMemo(() => {
+    const m: Record<string, Row[]> = {};
+    for (const s of shifts) (m[`${s.employee_id}:${s.shift_date}`] ??= []).push(s);
+    for (const k of Object.keys(m)) if (m[k].length < 2) delete m[k];
+    return m;
+  }, [shifts]);
+
   function current(empId: string, date: string): Cell {
     const key = `${empId}:${date}`;
     return key in over ? over[key] : (assigned[key] ?? null);
@@ -189,6 +199,31 @@ export function ScheduleGrid({
                     const cell = current(e.id, date);
                     const t = cell ? typeFor(types, cell.code, cell.branchId) : null;
                     const b = cell ? branchById[cell.branchId] : null;
+                    const key = `${e.id}:${date}`;
+                    const dbl = key in over ? null : doubles[key];
+                    if (dbl) {
+                      const labels = dbl.map((r) => typeFor(types, r.shift_type, r.branch_id)?.label ?? r.shift_type).join(" + ");
+                      return (
+                        <td key={date} className="py-2 pr-1" style={{ borderTop: "1px solid var(--line)" }}>
+                          <button
+                            type="button"
+                            onClick={() => setPicking({ empId: e.id, date })}
+                            aria-label={`${e.full_name}, ${date}: two shifts, ${labels}`}
+                            className="rounded-[8px] text-[11px] font-semibold flex flex-col items-start justify-center px-2 w-full"
+                            style={{
+                              minWidth: 86,
+                              minHeight: 44,
+                              border: "1px solid var(--critical)",
+                              background: "var(--critical-soft)",
+                              color: "var(--critical)",
+                            }}
+                          >
+                            <span>{labels}</span>
+                            <small className="font-medium text-[10px]">2 shifts: check</small>
+                          </button>
+                        </td>
+                      );
+                    }
                     return (
                       <td key={date} className="py-2 pr-1" style={{ borderTop: "1px solid var(--line)" }}>
                         <button
