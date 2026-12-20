@@ -33,6 +33,9 @@ const LATE_GRACE_MINUTES = 10;
 /** A clock-in only matches a rostered shift starting within this many hours of it. */
 const MATCH_WINDOW_HOURS = 4;
 
+/** Suggested clock-out for a forgotten unrostered shift: this long after clock-in. */
+const UNROSTERED_GUESS_HOURS = 9;
+
 export const dynamic = "force-dynamic";
 
 const RANGES = [
@@ -159,7 +162,12 @@ export default async function HoursPage({
     if (m && m.endsAt.getTime() <= nowMs) {
       return { value: bkkInput(m.endsAt), label: `end of ${m.type.label} shift ${fmtTimeBKK(m.endsAt.toISOString())}` };
     }
-    return { value: bkkInput(new Date(nowMs)), label: "now" };
+    if (m) return { value: bkkInput(new Date(nowMs)), label: "now" };
+    // No rostered shift: a usual shift's length after clock-in, if that's past.
+    const guess = new Date(e.clock_in).getTime() + UNROSTERED_GUESS_HOURS * 3600000;
+    return guess < nowMs
+      ? { value: bkkInput(new Date(guess)), label: `${UNROSTERED_GUESS_HOURS}h after clock-in, no shift rostered: check` }
+      : { value: bkkInput(new Date(nowMs)), label: "now" };
   };
   const stillIn = scoped
     .filter((e) => !e.clock_out)
