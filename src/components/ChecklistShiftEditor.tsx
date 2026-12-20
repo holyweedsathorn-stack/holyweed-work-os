@@ -2,7 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { updateChecklistItem, type ChecklistSetup } from "@/app/(app)/checklists/actions";
+import {
+  prepareReferencePhoto,
+  setReferencePhoto,
+  updateChecklistItem,
+  type ChecklistSetup,
+} from "@/app/(app)/checklists/actions";
+import { createClient } from "@/lib/supabase/client";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 import { SHIFT_NAME, type ShiftCode } from "@/lib/shifts";
 
 const CODES: ShiftCode[] = ["open", "mid", "close"];
@@ -35,6 +42,44 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
         setError(res.error);
       } else router.refresh();
     });
+  }
+
+  const [refBusy, setRefBusy] = useState<string | null>(null);
+
+  // Reference photo: the view staff photos should match. Upload straight to
+  // storage, then save the path on the task.
+  async function uploadReference(itemId: string, original: File) {
+    setError(null);
+    setRefBusy(itemId);
+    try {
+      const small = await shrinkPhoto(original);
+      const file = small ? new File([small], "reference.jpg", { type: "image/jpeg" }) : original;
+      const prep = await prepareReferencePhoto(itemId);
+      if (!prep.ok) throw new Error(prep.error);
+      const { error: upErr } = await createClient()
+        .storage.from("checklist-photos")
+        .uploadToSignedUrl(prep.path, prep.token, file, { contentType: file.type || "image/jpeg" });
+      if (upErr) throw new Error(upErr.message);
+      const res = await setReferencePhoto(itemId, prep.path);
+      if (!res.ok) throw new Error(res.error);
+      const preview = URL.createObjectURL(file);
+      setData((prev) => prev.map((c) => ({ ...c, items: c.items.map((it) => (it.id === itemId ? { ...it, referenceUrl: preview } : it)) })));
+      router.refresh();
+    } catch (e) {
+      setError(`Reference photo didn't save: ${e instanceof Error ? e.message : "try again"}.`);
+    } finally {
+      setRefBusy(null);
+    }
+  }
+
+  async function removeReference(itemId: string) {
+    setError(null);
+    setRefBusy(itemId);
+    const res = await setReferencePhoto(itemId, null);
+    setRefBusy(null);
+    if (!res.ok) return setError(res.error);
+    setData((prev) => prev.map((c) => ({ ...c, items: c.items.map((it) => (it.id === itemId ? { ...it, referenceUrl: null } : it)) })));
+    router.refresh();
   }
 
   const countFor = (code: ShiftCode) => data.reduce((n, c) => n + c.items.filter((it) => it.shifts.includes(code)).length, 0);
@@ -126,6 +171,45 @@ export function ChecklistShiftEditor({ checklists }: { checklists: Setup }) {
                       >
                         {it.optional ? "✓ Only if guests" : "Always needed"}
                       </button>
+                    </div>
+                    <div className="flex items-center gap-2 mt-2">
+                      {it.referenceUrl && (
+                        <a href={it.referenceUrl} target="_blank" rel="noreferrer" className="flex-none">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={it.referenceUrl} alt="" className="w-11 h-11 rounded-[8px] object-cover" />
+                        </a>
+                      )}
+                      <label
+                        className="inline-flex items-center rounded-[8px] px-2.5 py-1 text-[12px] font-semibold cursor-pointer"
+                        style={{ border: "1px solid var(--line-strong)", color: "var(--ink-secondary)", opacity: refBusy === it.id ? 0.6 : 1 }}
+                      >
+                        {refBusy === it.id ? "Saving…" : it.referenceUrl ? "Change reference photo" : "📷 Add reference photo"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={refBusy === it.id}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) void uploadReference(it.id, f);
+                          }}
+                        />
+                      </label>
+                      {it.referenceUrl && (
+                        <button
+                          type="button"
+                          disabled={refBusy === it.id}
+                          onClick={() => void removeReference(it.id)}
+                          className="text-[12px] font-semibold"
+                          style={{ color: "var(--critical)" }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                      {!it.referenceUrl && (
+                        <span className="text-[11.5px] text-inkMuted">AI checks staff photos against the task name</span>
+                      )}
                     </div>
                   </div>
                 ))}

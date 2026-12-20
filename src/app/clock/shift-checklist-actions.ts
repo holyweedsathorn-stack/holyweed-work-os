@@ -12,6 +12,7 @@ import {
   type ShiftType,
 } from "@/lib/shifts";
 import { ON_TIME_GRACE_MINUTES } from "@/lib/checklist-kpi";
+import { checkTaskPhoto, toImage, MAX_AI_REJECTS, type PhotoVerdict } from "@/lib/photo-check";
 
 export type Result = { ok: true } | { ok: false; error: string };
 /** On success, the report text staff share to the LINE group with the photo. */
@@ -195,6 +196,97 @@ export async function prepareChecklistPhoto(
   return { ok: true, path: data.path, token: data.token };
 }
 
+export type PhotoCheckResult =
+  | { ok: true; verdict: PhotoVerdict["verdict"]; reason: string; rejects: number; canSendAnyway: boolean }
+  | { ok: false; error: string };
+
+/** How far back a task's rejected photos count towards "send anyway" (one shift). */
+const REJECT_WINDOW_MS = 16 * 60 * 60 * 1000;
+
+/** Rejected photos this person has had for this task during the current shift. */
+async function rejectCount(orgId: string, employeeId: string, itemId: string) {
+  const admin = createAdminClient();
+  const { count } = await admin
+    .from("checklist_photo_checks")
+    .select("id", { count: "exact", head: true })
+    .eq("org_id", orgId)
+    .eq("employee_id", employeeId)
+    .eq("item_id", itemId)
+    .eq("verdict", "mismatch")
+    .gte("created_at", new Date(Date.now() - REJECT_WINDOW_MS).toISOString());
+  return count ?? 0;
+}
+
+/**
+ * AI check of one task photo, right after it's uploaded: does it show what
+ * the task asks for (compared with the manager's reference photo, if the
+ * task has one)? The result is stored, so submitting can't skip it.
+ */
+export async function checkChecklistPhoto(checklistId: string, itemId: string, path: string): Promise<PhotoCheckResult> {
+  const guard = await requireEmployee("clock.checkChecklistPhoto");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const current = await currentShiftFor(guard.employeeId);
+  if (!current) return { ok: false, error: "You can only add photos during your rostered shift." };
+  const folder = photoFolder(guard.orgId, current.shift, String(checklistId));
+  if (!String(path).startsWith(`${folder}/${itemId}-`)) return { ok: false, error: "That photo isn't for this task." };
+
+  const admin = createAdminClient();
+  let item: { title: string; section: string; standard: string | null; reference_photo_path?: string | null } | null = null;
+  {
+    const withRef = await admin
+      .from("shift_checklist_items")
+      .select("title, section, standard, reference_photo_path")
+      .eq("id", itemId)
+      .eq("org_id", guard.orgId)
+      .maybeSingle();
+    if (!withRef.error) item = withRef.data as any;
+    else {
+      // Migration 0058 not run yet: check against the task name only.
+      const plain = await admin
+        .from("shift_checklist_items")
+        .select("title, section, standard")
+        .eq("id", itemId)
+        .eq("org_id", guard.orgId)
+        .maybeSingle();
+      item = plain.data as any;
+    }
+  }
+  if (!item) return { ok: false, error: "That task no longer exists — reload the page." };
+
+  const [{ data: photoBlob }, ref] = await Promise.all([
+    admin.storage.from(PHOTO_BUCKET).download(path),
+    item.reference_photo_path
+      ? admin.storage.from(PHOTO_BUCKET).download(item.reference_photo_path)
+      : Promise.resolve({ data: null }),
+  ]);
+  const photo = await toImage(photoBlob);
+  const verdict: PhotoVerdict = photo
+    ? await checkTaskPhoto({
+        task: item.title,
+        section: item.section,
+        standard: item.standard,
+        photo,
+        reference: await toImage(ref.data ?? null),
+      })
+    : { verdict: "unchecked", reason: "Couldn't read the photo." };
+
+  const { error: saveErr } = await admin.from("checklist_photo_checks").insert({
+    org_id: guard.orgId,
+    employee_id: guard.employeeId,
+    item_id: itemId,
+    photo_path: path,
+    verdict: verdict.verdict,
+    reason: verdict.reason,
+  });
+  if (saveErr) {
+    // Table missing (migration 0058 not run): never block staff on it.
+    return { ok: true, verdict: "unchecked", reason: verdict.reason, rejects: 0, canSendAnyway: true };
+  }
+
+  const rejects = verdict.verdict === "mismatch" ? await rejectCount(guard.orgId, guard.employeeId, itemId) : 0;
+  return { ok: true, verdict: verdict.verdict, reason: verdict.reason, rejects, canSendAnyway: rejects >= MAX_AI_REJECTS };
+}
+
 export type ChecklistSubmission = {
   checklistId: string;
   /** Task ids that were done. */
@@ -277,6 +369,31 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
     return { ok: false, error: "A photo didn't finish uploading — take it again and resubmit." };
   }
 
+  // AI check: a photo the AI said doesn't match can only be sent after
+  // MAX_AI_REJECTS tries for that task, and is then flagged for a manager.
+  const aiFlagged: Record<string, string> = {};
+  {
+    const { data: checks, error: checkErr } = await admin
+      .from("checklist_photo_checks")
+      .select("photo_path, item_id, verdict, reason")
+      .eq("org_id", guard.orgId)
+      .in("photo_path", Object.values(photos));
+    if (!checkErr) {
+      const titleOf = new Map((items ?? []).map((i: any) => [i.id as string, i.title as string]));
+      for (const c of (checks ?? []) as { photo_path: string; item_id: string; verdict: string; reason: string | null }[]) {
+        if (c.verdict !== "mismatch") continue;
+        const tries = await rejectCount(guard.orgId, guard.employeeId, c.item_id);
+        if (tries < MAX_AI_REJECTS) {
+          return {
+            ok: false,
+            error: `The photo for "${titleOf.get(c.item_id) ?? "a task"}" doesn't match the task${c.reason ? `: ${c.reason}` : ""} Retake it.`,
+          };
+        }
+        aiFlagged[c.item_id] = c.reason || "AI said the photo doesn't match.";
+      }
+    }
+  }
+
   // Unticked tasks are allowed, but each needs its own reason, so a
   // half-done list can't be waved through silently. The reasons are stored
   // in the submission's note, one line per task, above any general note.
@@ -316,6 +433,7 @@ export async function submitShiftChecklist(input: ChecklistSubmission): Promise<
     item_photos: photos,
     note,
     on_time: onTime,
+    ...(Object.keys(aiFlagged).length > 0 ? { ai_flagged: aiFlagged } : {}),
   });
 
   if (error) {
