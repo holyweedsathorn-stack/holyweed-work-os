@@ -19,6 +19,8 @@ export type Employee = {
   role_title: string;
   phone: string | null;
   active: boolean;
+  /** Works at both shops: unrostered clock-ins use the nearest shop (migration 55). */
+  works_both_shops?: boolean;
   /** @deprecated live status now comes from open time_entries */
   status?: "on" | "break" | "off";
   /** @deprecated unused since the time clock was added */

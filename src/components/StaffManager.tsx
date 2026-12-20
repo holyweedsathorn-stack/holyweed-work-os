@@ -137,7 +137,7 @@ function StaffForm({
             <select
               name="branch_id"
               required
-              defaultValue={employee?.branch_id ?? ""}
+              defaultValue={employee?.works_both_shops ? "both" : employee?.branch_id ?? ""}
               className={inputClass}
               style={inputStyle}
             >
@@ -149,6 +149,7 @@ function StaffForm({
                   {b.name}
                 </option>
               ))}
+              {branches.length > 1 && <option value="both">Both shops</option>}
             </select>
           </Field>
           <Field label="Phone (optional)">
@@ -420,6 +421,7 @@ export function StaffManager({
                   <span className="font-semibold min-w-[150px]">{e.full_name}</span>
                   <span className="text-inkMuted flex-1 min-w-[100px]">
                     {e.role_title}
+                    {e.works_both_shops ? " · both shops" : ""}
                     {e.active === false ? " · archived" : ""}
                   </span>
                   {e.phone && <span className="text-inkMuted">{e.phone}</span>}

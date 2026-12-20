@@ -25,6 +25,25 @@ async function baseUrl() {
   return `${proto}://${host}`;
 }
 
+/**
+ * The Branch field: a shop's id, or "both". "Both shops" keeps a home shop
+ * (the one they had, else the first) as the fallback for clock-ins with no
+ * location.
+ */
+async function branchChoice(
+  admin: ReturnType<typeof createAdminClient>,
+  orgId: string,
+  raw: string,
+  currentBranchId: string | null
+): Promise<{ branchId: string; both: boolean } | null> {
+  if (raw === "both") {
+    if (currentBranchId) return { branchId: currentBranchId, both: true };
+    const { data } = await admin.from("branches").select("id").eq("org_id", orgId).order("name").limit(1).maybeSingle();
+    return data ? { branchId: data.id as string, both: true } : null;
+  }
+  return raw ? { branchId: raw, both: false } : null;
+}
+
 /** Issue a fresh invite, replacing any outstanding one for the same person. */
 async function issueInvite(opts: {
   orgId: string;
@@ -62,21 +81,23 @@ export async function createStaff(formData: FormData): Promise<InviteResult> {
 
   const fullName = String(formData.get("full_name") || "").trim();
   const roleTitle = String(formData.get("role_title") || "").trim();
-  const branchId = String(formData.get("branch_id") || "");
   const phone = String(formData.get("phone") || "").trim() || null;
   const withInvite = formData.get("with_login") === "on";
 
   if (!fullName) return { ok: false, error: "Please enter the person's name." };
   if (!roleTitle) return { ok: false, error: "Please enter a job title." };
-  if (!branchId) return { ok: false, error: "Please choose a branch." };
 
   const admin = createAdminClient();
+  const shop = await branchChoice(admin, guard.orgId, String(formData.get("branch_id") || ""), null);
+  if (!shop) return { ok: false, error: "Please choose a branch." };
+  const branchId = shop.branchId;
 
   const { data: employee, error: empErr } = await admin
     .from("employees")
     .insert({
       org_id: guard.orgId,
       branch_id: branchId,
+      ...(shop.both ? { works_both_shops: true } : {}),
       full_name: fullName,
       role_title: roleTitle,
       phone,
@@ -179,16 +200,30 @@ export async function updateStaff(formData: FormData): Promise<Result> {
   const id = String(formData.get("id") || "");
   const fullName = String(formData.get("full_name") || "").trim();
   const roleTitle = String(formData.get("role_title") || "").trim();
-  const branchId = String(formData.get("branch_id") || "");
   const phone = String(formData.get("phone") || "").trim() || null;
 
   if (!id) return { ok: false, error: "Missing team member." };
   if (!fullName) return { ok: false, error: "Please enter the person's name." };
 
   const admin = createAdminClient();
+  const { data: current } = await admin.from("employees").select("branch_id").eq("id", id).maybeSingle();
+  const shop = await branchChoice(
+    admin,
+    guard.orgId,
+    String(formData.get("branch_id") || ""),
+    (current?.branch_id as string | undefined) ?? null
+  );
+  if (!shop) return { ok: false, error: "Please choose a branch." };
+
   const { error } = await admin
     .from("employees")
-    .update({ full_name: fullName, role_title: roleTitle, branch_id: branchId, phone })
+    .update({
+      full_name: fullName,
+      role_title: roleTitle,
+      branch_id: shop.branchId,
+      works_both_shops: shop.both,
+      phone,
+    })
     .eq("id", id);
 
   if (error) return { ok: false, error: error.message };

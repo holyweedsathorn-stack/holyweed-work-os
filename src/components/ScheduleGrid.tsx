@@ -180,6 +180,7 @@ export function ScheduleGrid({
                         <b className="block text-[12.5px] font-semibold truncate">{e.full_name}</b>
                         <span className="text-[11px] text-inkMuted truncate block">
                           {e.role_title}
+                          {e.works_both_shops ? " · both shops" : ""}
                         </span>
                       </div>
                     </div>
