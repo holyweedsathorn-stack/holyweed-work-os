@@ -111,7 +111,7 @@ export function pmsFrontDesk(): Promise<PmsResult<PmsFrontDesk>> {
  */
 export function pmsSetStatus(input: {
   bookingId: string;
-  action: "check_in" | "check_out";
+  action: "check_in" | "check_out" | "undo_check_in";
   staffName: string;
   allowBalance?: boolean;
 }): Promise<PmsResult<{ already?: boolean; booking: PmsBooking }>> {

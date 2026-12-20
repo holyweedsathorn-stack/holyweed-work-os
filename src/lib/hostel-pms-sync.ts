@@ -203,6 +203,52 @@ export async function cancelStay(
   return { ok: true };
 }
 
+/**
+ * "Undo check-in": the PMS booking goes back to confirmed (not checked in), so the guest shows as an
+ * arrival again in "Today in the PMS" and on the PMS, and the entry leaves the hostel log. Give a
+ * stayId for a guest on the log, or just a bookingId for a PMS guest with no log entry. If the PMS
+ * refuses (closed month, already checked out), nothing changes.
+ */
+export async function undoCheckIn(
+  admin: Admin,
+  orgId: string,
+  ids: { stayId?: string | null; bookingId?: string | null },
+  staffName: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let stay: StayRow | null = null;
+  if (ids.stayId) {
+    const { data } = await admin.from("hostel_stays").select(STAY_COLUMNS).eq("id", ids.stayId).eq("org_id", orgId).maybeSingle();
+    stay = data as StayRow | null;
+    if (!stay) return { ok: false, error: "Guest record not found." };
+    if (stay.checked_out_at) return { ok: false, error: "This guest is already checked out." };
+  }
+  // the linked booking -- or, for a hand check-in whose link wasn't saved, the walk-in booking keyed by the stay id
+  const bookingId = ids.bookingId || stay?.pms_booking_id || (stay ? "wos" + stay.id.replace(/-/g, "").toLowerCase() : null);
+  if (!bookingId) return { ok: false, error: "Booking not found." };
+
+  const pms = await pmsSetStatus({ bookingId, action: "undo_check_in", staffName });
+  if (!pms.ok && !(stay && (pms.code === "not_found" || pms.code === "not_configured"))) {
+    return { ok: false, error: `PMS: ${pms.message} Nothing was changed.` };
+  }
+  if (stay) {
+    const error = await deleteStays(admin, orgId, [stay]);
+    if (error) return { ok: false, error: `Undone in the PMS, but the log entry wasn't removed (${error}). Reload to try again.` };
+  }
+  return { ok: true };
+}
+
+/**
+ * A hand check-in that the PMS matched to a booking it already had as in house (same name): if the
+ * log already holds an entry the sync copied from the PMS for that booking, remove it so the new
+ * entry (with its photos) takes its place. Returns an error if a Work OS check-in already has it.
+ */
+export async function takeOverPmsStay(admin: Admin, orgId: string, bookingId: string, exceptStayId: string): Promise<string | null> {
+  const { data } = await admin.from("hostel_stays").select(STAY_COLUMNS).eq("org_id", orgId).eq("pms_booking_id", bookingId);
+  const rows = ((data ?? []) as StayRow[]).filter((s) => s.id !== exceptStayId);
+  if (rows.some((s) => s.origin !== "pms")) return "This guest is already in the hostel log.";
+  return deleteStays(admin, orgId, rows);
+}
+
 /** Copy the PMS's status, dates, room and name onto a linked stay. Returns the columns that changed. */
 function patchFromPms(stay: StayRow, b: PmsSyncBooking): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
