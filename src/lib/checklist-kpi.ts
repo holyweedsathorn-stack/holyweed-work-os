@@ -93,6 +93,10 @@ export type EmployeeKpi = {
   score: number;
 };
 
+function dayDiff(a: string, b: string) {
+  return (Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000;
+}
+
 export function computeChecklistKpi(input: {
   shifts: RosteredShift[];
   submissions: SubmissionLite[];
@@ -139,10 +143,20 @@ export function computeChecklistKpi(input: {
       { shifts: 0, expected: 0, submitted: 0, done: 0, onTime: 0, inOnTime: 0, noClockIn: 0, checklistShifts: 0 };
     a.shifts += 1;
 
-    // Their first clock-in between a few hours before the start and the end.
+    // Their first clock-in between a few hours before the start and the end
+    // that belongs to this shift: one clock-in counts for one shift only,
+    // the rostered shift that day starting nearest to it.
     const from = startsAt.getTime() - CLOCK_IN_EARLY_WINDOW_HOURS * 3600000;
+    const sameDayStarts = input.shifts
+      .filter((o) => o !== sh && o.employee_id === sh.employee_id && Math.abs(dayDiff(o.shift_date, sh.shift_date)) <= 1)
+      .map((o) => {
+        const t = typeFor(input.shiftTypes, o.shift_type, o.branch_id);
+        return t ? shiftWindow(o.shift_date, t).startsAt.getTime() : null;
+      })
+      .filter((x): x is number => x != null);
     const firstIn = (clockInsBy.get(sh.employee_id) ?? [])
       .filter((t) => t >= from && t < endsAt.getTime())
+      .filter((t) => sameDayStarts.every((os) => Math.abs(t - startsAt.getTime()) <= Math.abs(t - os)))
       .sort((x, y) => x - y)[0];
     if (firstIn == null) a.noClockIn += 1;
     else if (firstIn <= startsAt.getTime() + CLOCK_IN_GRACE_MINUTES * 60000) a.inOnTime += 1;
