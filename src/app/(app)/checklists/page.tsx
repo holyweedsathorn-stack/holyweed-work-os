@@ -3,7 +3,7 @@ import { SHIFT_NAME } from "@/lib/shifts";
 import { Topbar } from "@/components/Topbar";
 import { initials } from "@/lib/types";
 import { fmtDateTime } from "@/lib/dates";
-import { INCENTIVE_TIERS, incentiveTier, KPI_WEIGHTS } from "@/lib/checklist-kpi";
+import { CLOCK_IN_GRACE_MINUTES, INCENTIVE_TIERS, incentiveTier, KPI_WEIGHTS } from "@/lib/checklist-kpi";
 import { loadChecklistBoard, loadChecklistSetup } from "./actions";
 import { ChecklistShiftEditor } from "@/components/ChecklistShiftEditor";
 import { ChecklistResetButton } from "@/components/ChecklistResetButton";
@@ -98,7 +98,7 @@ export default async function ChecklistsPage({
             <div className="card mb-4">
               <h3 className="font-display text-[15px] font-semibold mb-1">KPI — {monthLabel(month)}</h3>
               <p className="text-[12px] text-inkMuted mb-3 mt-0">
-                Score = {w(KPI_WEIGHTS.done)} done with photo + {w(KPI_WEIGHTS.onTime)} on time. Checklists belong to the shift, so everyone rostered on it shares the result.
+                Score = {w(KPI_WEIGHTS.clockIn)} clocked in on time (no more than {CLOCK_IN_GRACE_MINUTES} min after the rostered start; no clock-in counts as missed) + {w(KPI_WEIGHTS.done)} checklists done with photo + {w(KPI_WEIGHTS.onTime)} checklists on time. Checklists belong to the shift, so everyone rostered on it shares that part; shifts with no checklist are scored on clocking in alone.
                 Only finished shifts count. Suggested tiers ({INCENTIVE_TIERS.map((t) => `${t.minScore}%+ ${t.label.toLowerCase()}`).join(", ")}) are for reference — not linked to payroll.
               </p>
               {data.kpi.length === 0 ? (
@@ -108,7 +108,7 @@ export default async function ChecklistsPage({
                   <table className="w-full border-collapse">
                     <thead>
                       <tr>
-                        {["Staff", "Branch", "Shifts", "Submitted", "Done w/ photo", "On time", "KPI", "Suggested"].map((h, i) => (
+                        {["Staff", "Branch", "Shifts", "Clocked in on time", "Checklists", "Done w/ photo", "Checklists on time", "KPI", "Suggested"].map((h, i) => (
                           <th key={h} className={`text-[11px] font-semibold uppercase tracking-wide text-inkMuted pb-2 ${i > 1 ? "text-right" : "text-left"}`}>{h}</th>
                         ))}
                       </tr>
@@ -126,6 +126,10 @@ export default async function ChecklistsPage({
                           </td>
                           <td className="py-2.5 text-[12.5px] text-inkSecondary" style={{ borderTop: "1px solid var(--line)" }}>{k.branchName}</td>
                           <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{k.shifts}</td>
+                          <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>
+                            {k.clockedInOnTime}/{k.shifts}
+                            {k.noClockIn > 0 && <span className="block text-[11px]" style={{ color: "var(--critical)" }}>{k.noClockIn} no clock-in</span>}
+                          </td>
                           <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{k.submitted}/{k.expected}</td>
                           <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{pct(k.doneRate)}</td>
                           <td className="py-2.5 text-[12.5px] text-right num" style={{ borderTop: "1px solid var(--line)" }}>{pct(k.onTimeRate)}</td>
