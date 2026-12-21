@@ -64,7 +64,7 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   if (cashCounted === null) return { ok: false, error: "Count the cash in the drawer and enter it (without the float)." };
 
   const photo = formData.get("report_photo");
-  if (!(photo instanceof File) || photo.size === 0) return { ok: false, error: "Take a photo of the Silom end-of-day report." };
+  if (!(photo instanceof File) || photo.size === 0) return { ok: false, error: "Take or upload a photo of the Silom end-of-day report." };
   if (!photo.type.startsWith("image/")) return { ok: false, error: "The report must be a photo." };
   if (photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
 
