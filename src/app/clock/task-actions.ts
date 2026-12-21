@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { getAuthContext } from "@/lib/auth-context";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export type TaskResult = { ok: true } | { ok: false; error: string };
@@ -13,9 +14,8 @@ export type TaskResult = { ok: true } | { ok: false; error: string };
  */
 async function currentEmployee() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { userId } = await getAuthContext();
+  const user = userId ? { id: userId } : null;
   if (!user) return null;
 
   const { data: me } = await supabase
