@@ -9,6 +9,12 @@ import { LiveSalesStrip } from "@/components/LiveSalesStrip";
 import { ShopKpiCards } from "@/components/ShopKpiCards";
 import { loadShopKpi } from "@/lib/shop-kpi";
 import { fmtDate as fmtDdMmYyyy } from "@/lib/dates";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getAuthContext } from "@/lib/auth-context";
+import { addDays, bangkokToday } from "@/lib/types";
+import { loadScoreboard, monthStart } from "@/lib/sales-targets";
+import { TargetScoreboard } from "@/components/TargetScoreboard";
+import { TargetEditor } from "@/components/TargetEditor";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +37,27 @@ export default async function ShopPage({
     // branch" below, since the DB just holds a short trail of them.
     supabase.from("pos_live_snapshots").select("*").order("captured_at", { ascending: false }).limit(20),
   ]);
+
+  // Sales targets (migration 65). A missing table just means no targets yet.
+  const admin = createAdminClient();
+  const { me } = await getAuthContext();
+  const today = bangkokToday();
+  const targetShops = ((branches ?? []) as { id: string; name: string; slug: string }[]).filter((b) => branch === "all" || b.slug === branch);
+  const scores = me ? await loadScoreboard(admin, me.org_id, targetShops, today) : [];
+  const thisMonth = scores[0]?.month ?? monthStart(addDays(today, -1));
+  const nextMonth = monthStart(addDays(thisMonth, 32));
+  const { data: nextTargets } = me
+    ? await admin.from("sales_targets").select("branch_id, amount").eq("org_id", me.org_id).eq("month", nextMonth)
+    : { data: [] };
+  const targetRows = [
+    ...scores.map((s) => ({ branchId: s.branchId, name: s.name, month: thisMonth, amount: s.target })),
+    ...targetShops.map((b) => ({
+      branchId: b.id,
+      name: b.name,
+      month: nextMonth,
+      amount: (nextTargets ?? []).find((t: any) => t.branch_id === b.id)?.amount ?? null,
+    })),
+  ];
 
   const latestSnapshotByBranch = new Map<string, any>();
   for (const snap of (liveSnapshots ?? []) as any[]) {
@@ -84,6 +111,25 @@ export default async function ShopPage({
         branch={branch}
       />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
+        {/* Monthly targets: progress per shop, and where managers set them. */}
+        {targetShops.length > 0 && (
+          <div className="mb-3.5">
+            <div className="grid gap-3.5 grid-cols-1 lg:grid-cols-2">
+              {scores.map((s) => (
+                <TargetScoreboard key={s.branchId} score={s} />
+              ))}
+            </div>
+            <details className="card mt-3.5" open={scores.every((s) => s.target == null)}>
+              <summary className="cursor-pointer font-display text-[15px] font-semibold">Set sales targets</summary>
+              <p className="text-[12px] text-inkMuted mt-1 mb-3">
+                One target per shop per month. The app splits it across the days using the last 8 weeks of sales, so busy weekdays carry more. Staff
+                see their shop&apos;s progress on the Shift tab. Leave empty and save to remove a target.
+              </p>
+              <TargetEditor rows={targetRows} />
+            </details>
+          </div>
+        )}
+
         <LiveSalesStrip
           branches={(branches ?? []).filter((b) => branch === "all" || b.slug === branch)}
           latestByBranch={latestSnapshotByBranch}
