@@ -20,24 +20,31 @@ export function getFix(timeoutMs = 12000): Promise<Fix | null> {
     const done = (v: Fix | null) => {
       if (!settled) {
         settled = true;
+        clearTimeout(timer);
         resolve(v);
       }
     };
+    const LOW_MS = 6000;
     // Belt and braces: some Android browsers never call either callback.
-    const timer = setTimeout(() => done(null), timeoutMs + 1000);
+    const timer = setTimeout(() => done(null), timeoutMs + LOW_MS + 1000);
+    const toFix = (pos: GeolocationPosition): Fix => ({
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      accuracy: pos.coords.accuracy ?? 9999,
+    });
 
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        clearTimeout(timer);
-        done({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy ?? 9999,
-        });
-      },
-      () => {
-        clearTimeout(timer);
-        done(null);
+      (pos) => done(toFix(pos)),
+      (err) => {
+        // Location switched off for the site: asking again won't help.
+        if (err.code === err.PERMISSION_DENIED) return done(null);
+        // GPS couldn't get a satellite fix indoors in time. The quicker
+        // Wi-Fi/cell position is usually good to 20-100m, plenty for the shop.
+        navigator.geolocation.getCurrentPosition(
+          (pos) => done(toFix(pos)),
+          () => done(null),
+          { enableHighAccuracy: false, timeout: LOW_MS, maximumAge: 60000 }
+        );
       },
       { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30000 }
     );
