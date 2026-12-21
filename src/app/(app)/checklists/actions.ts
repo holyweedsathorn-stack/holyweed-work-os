@@ -222,13 +222,15 @@ function buildTodayBoard(input: {
   });
 }
 
-/** Just today's board, for the Tasks page. Managers only. */
-export async function loadTodayChecklists(): Promise<{ today: TodayBoard; checklistCount: number } | { error: string }> {
+/** Just today's board (or another day's), for the Tasks page and the Overview. Managers only. */
+export async function loadTodayChecklists(
+  date?: string
+): Promise<{ today: TodayBoard; checklistCount: number } | { error: string }> {
   const guard = await requireManager("checklists.today");
   if (!guard.ok) return { error: guard.error };
 
   const admin = createAdminClient();
-  const today = bangkokToday();
+  const today = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : bangkokToday();
   const [checklists, { data: shiftRows }, { data: subRows }, { data: branches }] = await Promise.all([
     loadChecklistShifts(guard.orgId),
     admin.from("shifts").select("branch_id, shift_date, shift_type").eq("org_id", guard.orgId).eq("shift_date", today),

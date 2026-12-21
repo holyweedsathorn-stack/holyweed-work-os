@@ -1,3 +1,4 @@
+import { ReportTabs } from "@/components/ReportTabs";
 import { Topbar } from "@/components/Topbar";
 import { KpiCard } from "@/components/KpiCard";
 import { MonthPicker } from "@/components/MonthPicker";
@@ -58,6 +59,7 @@ export default async function ReportPage({
         branch={sp.branch || "all"}
       />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16 print-page">
+        <ReportTabs active="monthly" />
         <MonthPicker month={month} options={recentMonths()} />
 
         <h1 className="font-display text-[20px] font-semibold print-only mb-1">

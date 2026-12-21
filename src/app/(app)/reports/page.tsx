@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Topbar } from "@/components/Topbar";
+import { ReportTabs } from "@/components/ReportTabs";
 import { PeriodReportView } from "@/components/PeriodReportView";
 import { buildPeriodReport, periodFor, recentPeriods, latestPeriods } from "@/lib/period-report";
 import { currentOrgId } from "./org";
@@ -43,6 +44,7 @@ export default async function ReportsPage() {
     <>
       <Topbar title="Reports" sub="Daily, weekly and monthly, sent to owners and managers at 08:00" branch="all" />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
+        <ReportTabs active="auto" />
         <div className="grid gap-3.5 items-start grid-cols-1 lg:grid-cols-[2fr_1fr]">
           <PeriodReportView report={report} />
           <div className="flex flex-col gap-3.5">

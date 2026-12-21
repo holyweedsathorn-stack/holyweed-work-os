@@ -2,7 +2,6 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getAuthContext } from "@/lib/auth-context";
 import { Sidebar } from "@/components/Sidebar";
-import { ChatWidget } from "@/components/ChatWidget";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { userId, email, me: appUser } = await getAuthContext();
@@ -33,7 +32,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden print:overflow-visible print:h-auto print:block">
         {children}
       </main>
-      <ChatWidget currentUserName={appUser?.full_name ?? user.email ?? "Manager"} />
     </div>
   );
 }
