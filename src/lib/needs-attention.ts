@@ -3,6 +3,7 @@ import { addDays, bangkokToday, fmtTHB, type Branch } from "@/lib/types";
 import { fmtDate } from "@/lib/dates";
 import { SHOP_SALES_TOLERANCE } from "@/lib/shop-sales";
 import { loadTodayChecklists } from "@/app/(app)/checklists/actions";
+import { STOCK_COUNT_EVERY_DAYS } from "@/lib/stock";
 
 export type Attention = {
   tone: "critical" | "warning" | "info";
@@ -26,7 +27,7 @@ export async function loadNeedsAttention(supabase: SupabaseClient, branches: Bra
   const name = (id: string) => branches.find((b) => b.id === id)?.name ?? "—";
   if (ids.length === 0) return [];
 
-  const [{ data: logs }, { data: silom }, { count: pending }, { data: lowStock }, { data: overdue }, checklists] = await Promise.all([
+  const [{ data: logs }, { data: silom }, { count: pending }, { data: lowStock }, { data: overdue }, checklists, { data: stockCounts }, { count: strainCount }] = await Promise.all([
     supabase
       .from("shop_sales_log")
       .select("branch_id, sale_date, cash, cash_counted")
@@ -50,6 +51,8 @@ export async function loadNeedsAttention(supabase: SupabaseClient, branches: Bra
       .lt("expected_checkout_date", today)
       .limit(50),
     loadTodayChecklists(yesterday),
+    supabase.from("stock_counts").select("branch_id, counted_on").in("branch_id", ids).order("counted_on", { ascending: false }).limit(20),
+    supabase.from("stock_items").select("id", { count: "exact", head: true }).eq("active", true),
   ]);
 
   const out: Attention[] = [];
@@ -107,6 +110,22 @@ export async function loadNeedsAttention(supabase: SupabaseClient, branches: Bra
         lines: missed.slice(0, 6),
         href: "/checklists",
         cta: "Open checklists",
+      });
+    }
+  }
+
+  // Weekly flower count overdue (only once strains are set up).
+  if (strainCount) {
+    const last = new Map<string, string>();
+    for (const c of stockCounts ?? []) if (!last.has(c.branch_id)) last.set(c.branch_id, c.counted_on);
+    const overdueShops = ids.filter((id) => !last.has(id) || (last.get(id) as string) <= addDays(today, -STOCK_COUNT_EVERY_DAYS));
+    if (overdueShops.length) {
+      out.push({
+        tone: "warning",
+        title: "Weekly flower stock count due",
+        lines: overdueShops.map((id) => `${name(id)} · ${last.has(id) ? `last count ${fmtDate(last.get(id) as string)}` : "never counted"}`),
+        href: "/stock",
+        cta: "Open stock",
       });
     }
   }
