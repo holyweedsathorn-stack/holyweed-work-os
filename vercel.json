@@ -11,6 +11,7 @@
     { "path": "/api/cron/expense-receipts-cleanup", "schedule": "30 20 * * *" },
     { "path": "/api/cron/shift-reminders", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/end-of-day", "schedule": "0 16 * * *" },
+    { "path": "/api/cron/compliance", "schedule": "7 2 * * *" },
     { "path": "/api/cron/reports", "schedule": "*/10 1-3 * * *" }
   ]
 }
