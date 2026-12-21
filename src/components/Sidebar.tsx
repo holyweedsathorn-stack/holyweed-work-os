@@ -59,6 +59,7 @@ const NAV_ITEMS: NavEntry[] = [
     group: "More",
     icon: "dots",
     items: [
+      { href: "/compliance", label: "Compliance", icon: "shield" },
       { href: "/marketing", label: "Marketing", icon: "megaphone" },
     ],
   },
