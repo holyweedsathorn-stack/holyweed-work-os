@@ -53,7 +53,11 @@ export function PmsFrontDesk() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, REFRESH_MS);
+    // Skip the refresh while the phone screen is off or the app is in the
+    // background; it catches up on focus.
+    const t = setInterval(() => {
+      if (!document.hidden) load();
+    }, REFRESH_MS);
     window.addEventListener("focus", load);
     return () => {
       clearInterval(t);

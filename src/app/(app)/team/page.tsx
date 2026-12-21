@@ -38,8 +38,13 @@ export default async function TeamPage({
       supabase.from("employees").select("*").order("full_name").returns<Employee[]>(),
       // Anyone with an entry that has no clock_out is on shift right now.
       supabase.from("time_entries").select("*").is("clock_out", null).returns<TimeEntry[]>(),
-      // Anyone who has EVER clocked in cannot be deleted, only archived.
-      supabase.from("time_entries").select("employee_id"),
+      // Anyone who has EVER clocked in cannot be deleted, only archived. One
+      // entry per person is enough to know (this used to load every entry
+      // ever, and silently stopped at 1,000).
+      supabase
+        .from("employees")
+        .select("id, time_entries(id)")
+        .limit(1, { referencedTable: "time_entries" }),
       // Each roster member's login and what it can open (staff / manager / owner).
       supabase.from("app_users").select("employee_id, role").not("employee_id", "is", null),
     ]);
@@ -170,7 +175,9 @@ export default async function TeamPage({
             ((logins ?? []) as { employee_id: string; role: string }[]).map((l) => [l.employee_id, l.role])
           )}
           withHours={Array.from(
-            new Set(((everWorked ?? []) as { employee_id: string }[]).map((t) => t.employee_id))
+            ((everWorked ?? []) as { id: string; time_entries: { id: string }[] | null }[])
+              .filter((e) => (e.time_entries ?? []).length > 0)
+              .map((e) => e.id)
           )}
         />
       </div>

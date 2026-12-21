@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getAuthContext } from "@/lib/auth-context";
 import { ClockButton } from "@/components/ClockButton";
 import { StaffTasks, type OneOffTask, type MyProject } from "@/components/StaffTasks";
 import { RequestForm } from "@/components/RequestForm";
@@ -58,18 +59,8 @@ export default async function ClockPage({
   const sp = await searchParams;
   const tab: StaffTab = STAFF_TABS.includes(sp.tab as StaffTab) ? (sp.tab as StaffTab) : "shift";
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-
-  const { data: me } = await supabase
-    .from("app_users")
-    .select("full_name, role, employee_id, is_maintenance")
-    .eq("id", user.id)
-    .single();
-
-  if (!me) redirect("/login");
+  const { userId, me } = await getAuthContext();
+  if (!userId || !me) redirect("/login");
   // Owners/managers have no employee record to clock — send them to the dashboard.
   if (!me.employee_id) redirect("/dashboard");
 
@@ -77,19 +68,13 @@ export default async function ClockPage({
   const bangkokHour = Number(
     new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", hourCycle: "h23" }).format(new Date())
   );
-  const [shiftChecklists, expenses, shopSales] = await Promise.all([
-    getMyShiftChecklists(),
-    tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
-    tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
-  ]);
-
-  const { data: employee } = await supabase
-    .from("employees")
-    .select("id, full_name, role_title, branch_id, branch:branches(name, slug)")
-    .eq("id", me.employee_id)
-    .single();
-
+  // Everything the screen needs, fetched at the same time rather than one
+  // after another.
   const [
+    shiftChecklists,
+    expenses,
+    shopSales,
+    { data: employee },
     { data: entries },
     { data: tasksRaw },
     { data: projectsRaw },
@@ -98,6 +83,14 @@ export default async function ClockPage({
     { data: branchRows },
     { data: myApprovals },
   ] = await Promise.all([
+    getMyShiftChecklists(),
+    tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
+    tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
+    supabase
+      .from("employees")
+      .select("id, full_name, role_title, branch_id, branch:branches(name, slug)")
+      .eq("id", me.employee_id)
+      .single(),
     supabase
       .from("time_entries")
       .select("*")
@@ -105,12 +98,24 @@ export default async function ClockPage({
       .order("clock_in", { ascending: false })
       .limit(10)
       .returns<TimeEntry[]>(),
-    supabase
+    // Tasks and projects only show on the Shift tab, requests on Schedule.
+    tab !== "shift"
+      ? Promise.resolve({ data: [] as any[] })
+      : supabase
       .from("tasks")
       .select("*")
-      .or(`assigned_employee_id.eq.${me.employee_id},assigned_employee_id.is.null`)
-      .order("due_date", { ascending: true }),
-    supabase
+      // Mine or open to anyone; still to do, or finished in the last 2 days
+      // (so a tick doesn't vanish at once) -- not every task ever completed.
+      .or(
+        [`assigned_employee_id.eq.${me.employee_id}`, "assigned_employee_id.is.null"]
+          .flatMap((who) => [`and(${who},completed_at.is.null)`, `and(${who},completed_at.gte.${addDays(today, -2)})`])
+          .join(",")
+      )
+      .order("due_date", { ascending: true })
+      .limit(200),
+    tab !== "shift"
+      ? Promise.resolve({ data: [] as any[] })
+      : supabase
       .from("projects")
       .select("id, title, status, due_date, assignee_employee_id")
       .eq("assignee_employee_id", me.employee_id)
@@ -124,7 +129,9 @@ export default async function ClockPage({
       .order("shift_date"),
     supabase.from("shift_types").select("*"),
     supabase.from("branches").select("*"),
-    supabase
+    tab !== "schedule"
+      ? Promise.resolve({ data: [] as Approval[] })
+      : supabase
       .from("approvals")
       .select("*")
       .eq("requested_by", me.employee_id)

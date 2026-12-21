@@ -33,9 +33,12 @@ export async function updateSession(request: NextRequest) {
   // showing a page. Give up after 4 seconds and treat it as "not signed in",
   // which fails closed: protected pages send you to login rather than open.
   const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
+  // getClaims() refreshes an expired session like getUser() does, but checks
+  // the token locally when the project signs with asymmetric keys -- no round
+  // trip to the auth server on every page load.
   const lookup = supabase.auth
-    .getUser()
-    .then((r) => r.data.user)
+    .getClaims()
+    .then((r) => (r.data?.claims?.sub ? { id: r.data.claims.sub } : null))
     .catch(() => null);
   const user = await Promise.race([lookup, timeout]);
 

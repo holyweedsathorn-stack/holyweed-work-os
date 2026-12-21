@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getAuthContext, getEmployeeBasics } from "@/lib/auth-context";
 
 /**
  * One gate for every server action that uses the admin client.
@@ -80,21 +81,13 @@ export async function requireManager(
   action: string,
   denyMessage = "Only owners and managers can do that."
 ): Promise<Guard> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { userId, me } = await getAuthContext();
+  const user = userId ? { id: userId } : null;
 
   if (!user) {
     await logRefusal({ action, reason: "not_signed_in", actorLabel: "not signed in" });
     return { ok: false, error: "You are not signed in." };
   }
-
-  const { data: me } = await supabase
-    .from("app_users")
-    .select("org_id, role, full_name")
-    .eq("id", user.id)
-    .single();
 
   if (!me || (me.role !== "owner" && me.role !== "manager")) {
     await logRefusal({
@@ -175,15 +168,7 @@ export async function requireEmployeeOrManager(action: string): Promise<ActorGua
 
   const manager = await requireManager(action);
   if (manager.ok) {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    const { data: me } = await supabase
-      .from("app_users")
-      .select("full_name")
-      .eq("id", user?.id ?? "")
-      .maybeSingle();
+    const { me } = await getAuthContext();
     return { ok: true, orgId: manager.orgId, actorName: (me?.full_name as string) ?? "Manager" };
   }
 
@@ -194,10 +179,8 @@ export async function requireEmployee(
   action: string,
   opts?: { silent?: boolean }
 ): Promise<StaffGuard> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { userId, me } = await getAuthContext();
+  const user = userId ? { id: userId } : null;
 
   if (!user) {
     if (!opts?.silent) {
@@ -205,12 +188,6 @@ export async function requireEmployee(
     }
     return { ok: false, error: "You are not signed in." };
   }
-
-  const { data: me } = await supabase
-    .from("app_users")
-    .select("org_id, role, full_name, employee_id")
-    .eq("id", user.id)
-    .single();
 
   if (!me?.employee_id) {
     if (!opts?.silent) {
@@ -226,11 +203,7 @@ export async function requireEmployee(
     return { ok: false, error: "This account is not linked to an employee record." };
   }
 
-  const { data: employee } = await supabase
-    .from("employees")
-    .select("branch_id, full_name")
-    .eq("id", me.employee_id)
-    .single();
+  const employee = await getEmployeeBasics(me.employee_id);
 
   if (!employee) {
     if (!opts?.silent) {

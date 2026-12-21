@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -9,8 +10,13 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * Simple rule: use the branch of their currently open time_entry (where
  * they clocked in for this shift). If they aren't clocked in right now,
  * fall back to their home branch on the employee record.
+ *
+ * Cached for the request: the clock screen asks this from several places.
  */
-export async function resolveWorkingBranch(employeeId: string, fallbackBranchId: string): Promise<string> {
+export const resolveWorkingBranch = cache(async function resolveWorkingBranch(
+  employeeId: string,
+  fallbackBranchId: string
+): Promise<string> {
   const admin = createAdminClient();
 
   const { data: open } = await admin
@@ -21,4 +27,4 @@ export async function resolveWorkingBranch(employeeId: string, fallbackBranchId:
     .maybeSingle();
 
   return (open?.branch_id as string) ?? fallbackBranchId;
-}
+});

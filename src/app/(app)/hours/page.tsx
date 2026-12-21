@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { fetchAll } from "@/lib/fetch-all";
 import { Topbar } from "@/components/Topbar";
 import {
   entryDurationMs,
@@ -122,20 +123,28 @@ export default async function HoursPage({
   ] = await Promise.all([
     supabase.from("branches").select("*").returns<Branch[]>(),
     supabase.from("employees").select("*").order("full_name").returns<Employee[]>(),
-    supabase
-      .from("time_entries")
-      .select("*")
-      .gte("clock_in", from + "T00:00:00+07:00")
-      .order("clock_in", { ascending: false })
-      .returns<TimeEntry[]>(),
+    // Paged: a few months of clock-ins is more than Supabase's 1,000 rows per
+    // request, and the hours (and pay) would silently come up short.
+    fetchAll<TimeEntry>((a, b) =>
+      supabase
+        .from("time_entries")
+        .select("*")
+        .gte("clock_in", from + "T00:00:00+07:00")
+        .order("clock_in", { ascending: false })
+        .order("id")
+        .range(a, b)
+    ),
     // One day either side of the range: a clock-in near midnight can match a
     // shift dated the day before or after it.
-    supabase
-      .from("shifts")
-      .select("id, employee_id, branch_id, shift_date, shift_type")
-      .gte("shift_date", addDays(from, -1))
-      .lte("shift_date", addDays(bangkokToday(), 1))
-      .returns<Shift[]>(),
+    fetchAll<Shift>((a, b) =>
+      supabase
+        .from("shifts")
+        .select("id, employee_id, branch_id, shift_date, shift_type")
+        .gte("shift_date", addDays(from, -1))
+        .lte("shift_date", addDays(bangkokToday(), 1))
+        .order("id")
+        .range(a, b)
+    ),
     supabase
       .from("shift_types")
       .select("id, branch_id, code, label, start_time, duration_minutes, sort_order, active")
