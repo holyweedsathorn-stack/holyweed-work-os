@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { recordShopSales, type ShopSalesEntry } from "@/app/clock/shop-sales-actions";
+import { getLineReport, recordShopSales, type ShopSalesEntry } from "@/app/clock/shop-sales-actions";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import { SHOP_SALES_DAY_ROLLOVER_HOUR, SHOP_SALES_MAX_DAYS_BACK, SHOP_SALES_TOLERANCE } from "@/lib/shop-sales";
 
@@ -129,6 +129,17 @@ export function ShopSalesForm({
   const logged = new Map(recent.map((r) => [r.saleDate, r]));
   const days = Array.from({ length: SHOP_SALES_MAX_DAYS_BACK }, (_, i) => addDays(defaultDate, -i));
   const [open, setOpen] = useState(!logged.has(defaultDate));
+  const [report, setReport] = useState<{ date: string; text: string } | null>(null);
+  const [reportErr, setReportErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  async function showReport(date: string) {
+    setReportErr(null);
+    setCopied(false);
+    const r = await getLineReport(date);
+    if (r.ok) setReport({ date, text: r.text });
+    else setReportErr(r.error);
+  }
   // Live figures while typing, for the summary above the photos.
   const [vals, setVals] = useState<Record<string, string>>({});
   const num = (k: string) => {
@@ -166,6 +177,7 @@ export function ShopSalesForm({
       setReportPhoto((prev) => clearPicked(prev));
       setSaved(`Saved ${fmtDay(String(formData.get("sale_date")))} for ${res.branchName}.`);
       setOpen(false);
+      await showReport(String(formData.get("sale_date")));
       router.refresh();
     });
   }
@@ -181,6 +193,44 @@ export function ShopSalesForm({
         <div className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium mt-2" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
           {saved}
         </div>
+      )}
+
+      {report && !open && (
+        <div className="rounded-[10px] p-3 mt-2.5" style={{ background: "var(--surface-2)" }}>
+          <div className="text-[12px] font-semibold text-inkSecondary mb-1.5">Report for LINE</div>
+          <pre className="text-[13px] whitespace-pre-wrap m-0 font-sans leading-snug">{report.text}</pre>
+          <div className="flex gap-2 mt-2.5">
+            <a
+              href={`https://line.me/R/share?text=${encodeURIComponent(report.text)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 text-center rounded-[10px] text-[14px] font-bold text-white py-2.5"
+              style={{ background: "#06C755" }}
+            >
+              Send to LINE
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(report.text);
+                  setCopied(true);
+                } catch {
+                  setReportErr("Couldn't copy. Press and hold the text to copy it.");
+                }
+              }}
+              className="rounded-[10px] border px-4 text-[14px] font-semibold"
+              style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+      )}
+      {reportErr && !open && (
+        <p className="text-[12.5px] mt-2 mb-0" style={{ color: "var(--critical)" }}>
+          {reportErr}
+        </p>
       )}
 
       {!open && (
@@ -228,6 +278,8 @@ export function ShopSalesForm({
             <Amount name="promptpay" label="Transfer / PromptPay (Silom)" />
             <Amount name="delivery" label="Delivery (Silom)" />
           </div>
+
+          <Amount name="profit" label="Profit (Silom), optional" hint="From the Silom report. Left empty, the LINE report uses Silom's figure once it has synced." />
 
           <Amount
             name="cash_counted"
@@ -331,6 +383,12 @@ export function ShopSalesForm({
               {r ? (
                 <span className="flex items-center gap-2">
                   {r.cashInBag != null && <span className="text-inkMuted">bag {baht(r.cashInBag)}</span>}
+                  <button type="button" onClick={() => {
+                      setOpen(false);
+                      void showReport(d);
+                    }} className="font-semibold" style={{ color: "#06C755" }}>
+                    LINE
+                  </button>
                   {(short || over) && (
                     <span className="chip" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
                       Cash {short ? "short" : "over"} {baht(Math.abs(r.cashDiff))}

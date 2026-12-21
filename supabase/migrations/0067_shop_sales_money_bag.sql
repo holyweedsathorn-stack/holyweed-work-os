@@ -1,4 +1,4 @@
--- Holyweed Work OS — end-of-day sales: cash put in the money bag (migration 67)
+-- Holyweed Work OS — end-of-day sales: money bag and profit (migration 67)
 --
 -- Staff bag the notes at closing and leave the coins in the drawer, so the
 -- counted cash and the cash that actually leaves the shop differ. This
@@ -6,11 +6,15 @@
 -- Nullable so days logged before this change stay valid; the app asks for it
 -- on new entries.
 --
+-- Also the day's profit as shown on Silom's end-of-day report (optional),
+-- for the LINE report staff send after logging.
+--
 -- Run in the Supabase SQL editor. Safe to run twice.
 
 alter table public.shop_sales_log
-  add column if not exists cash_in_bag numeric(12, 2) check (cash_in_bag >= 0);
+  add column if not exists cash_in_bag numeric(12, 2) check (cash_in_bag >= 0),
+  add column if not exists profit numeric(12, 2);
 
 select column_name, data_type, is_nullable
 from information_schema.columns
-where table_schema = 'public' and table_name = 'shop_sales_log' and column_name = 'cash_in_bag';
+where table_schema = 'public' and table_name = 'shop_sales_log' and column_name in ('cash_in_bag', 'profit');
