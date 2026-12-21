@@ -54,6 +54,17 @@ export function ShopSalesForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [cashPhoto, setCashPhoto] = useState<File | null>(null);
+  const [cashPreview, setCashPreview] = useState<string | null>(null);
+
+  function pickCashPhoto(f: File | undefined) {
+    if (!f) return;
+    setCashPhoto(f);
+    setCashPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(f);
+    });
+  }
 
   const defaultDate = bangkokHour < SHOP_SALES_DAY_ROLLOVER_HOUR ? addDays(today, -1) : today;
   const logged = new Map(recent.map((r) => [r.saleDate, r]));
@@ -63,7 +74,13 @@ export function ShopSalesForm({
   function submit(formData: FormData) {
     setError(null);
     setSaved(null);
+    if (!cashPhoto) {
+      setError("Take or upload a photo of the counted cash.");
+      return;
+    }
     start(async () => {
+      const smallCash = await shrinkPhoto(cashPhoto);
+      formData.set("cash_photo", smallCash ? new File([smallCash], "cash.jpg", { type: "image/jpeg" }) : cashPhoto);
       const original = formData.get("report_photo");
       if (original instanceof File && original.size > 0) {
         const small = await shrinkPhoto(original);
@@ -76,6 +93,11 @@ export function ShopSalesForm({
       }
       formRef.current?.reset();
       setPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setCashPhoto(null);
+      setCashPreview((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
       });
@@ -141,6 +163,44 @@ export function ShopSalesForm({
             label="Cash counted in the drawer"
             hint="Count all the cash, then take out the starting float."
           />
+
+          <div className="text-[12px] font-semibold text-inkSecondary">
+            Photo of the counted cash
+            <div className="flex gap-2 mt-1.5">
+              <label className="flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold" style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}>
+                📷 Take photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    pickCashPhoto(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <label className="flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold" style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}>
+                🖼️ Upload photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    pickCashPhoto(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            <span className="block text-[11.5px] font-normal text-inkMuted mt-1">
+              {cashPhoto ? "Photo added. Tap again to change it." : "Required: spread the counted notes so they can be read."}
+            </span>
+          </div>
+          {cashPreview && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={cashPreview} alt="Counted cash" className="rounded-[9px] max-h-56 object-contain self-start" />
+          )}
 
           <label className="text-[12px] font-semibold text-inkSecondary block">
             Photo of the Silom end-of-day report
