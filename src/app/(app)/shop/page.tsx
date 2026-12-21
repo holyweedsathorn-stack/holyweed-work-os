@@ -12,7 +12,7 @@ import { fmtDate as fmtDdMmYyyy } from "@/lib/dates";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAuthContext } from "@/lib/auth-context";
 import { addDays, bangkokToday } from "@/lib/types";
-import { loadScoreboard, monthStart } from "@/lib/sales-targets";
+import { loadScoreboard, loadTargetSuggestions, monthStart } from "@/lib/sales-targets";
 import { TargetScoreboard } from "@/components/TargetScoreboard";
 import { TargetEditor } from "@/components/TargetEditor";
 
@@ -46,16 +46,20 @@ export default async function ShopPage({
   const scores = me ? await loadScoreboard(admin, me.org_id, targetShops, today) : [];
   const thisMonth = scores[0]?.month ?? monthStart(addDays(today, -1));
   const nextMonth = monthStart(addDays(thisMonth, 32));
-  const { data: nextTargets } = me
-    ? await admin.from("sales_targets").select("branch_id, amount").eq("org_id", me.org_id).eq("month", nextMonth)
-    : { data: [] };
+  const [{ data: nextTargets }, suggestions] = me
+    ? await Promise.all([
+        admin.from("sales_targets").select("branch_id, amount").eq("org_id", me.org_id).eq("month", nextMonth),
+        loadTargetSuggestions(admin, me.org_id, targetShops.map((b) => b.id), [thisMonth, nextMonth], today),
+      ])
+    : [{ data: [] }, new Map()];
   const targetRows = [
-    ...scores.map((s) => ({ branchId: s.branchId, name: s.name, month: thisMonth, amount: s.target })),
+    ...scores.map((s) => ({ branchId: s.branchId, name: s.name, month: thisMonth, amount: s.target, suggestion: suggestions.get(`${s.branchId}|${thisMonth}`) ?? null })),
     ...targetShops.map((b) => ({
       branchId: b.id,
       name: b.name,
       month: nextMonth,
       amount: (nextTargets ?? []).find((t: any) => t.branch_id === b.id)?.amount ?? null,
+      suggestion: suggestions.get(`${b.id}|${nextMonth}`) ?? null,
     })),
   ];
 
@@ -123,7 +127,8 @@ export default async function ShopPage({
               <summary className="cursor-pointer font-display text-[15px] font-semibold">Set sales targets</summary>
               <p className="text-[12px] text-inkMuted mt-1 mb-3">
                 One target per shop per month. The app splits it across the days using the last 8 weeks of sales, so busy weekdays carry more. Staff
-                see their shop&apos;s progress on the Shift tab. Leave empty and save to remove a target.
+                see their shop&apos;s progress on the Shift tab. Leave empty and save to remove a target. Suggestions come from the last 8 weeks of
+                uploaded sales and update every day.
               </p>
               <TargetEditor rows={targetRows} />
             </details>
