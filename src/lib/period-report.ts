@@ -164,7 +164,7 @@ export function recentPeriods(today = bangkokToday()) {
 }
 
 type Sale = { branch_id: string; sale_date: string; revenue: number; cost: number | null; profit: number | null; bill_count: number | null; cash: number | null; card: number | null; promptpay: number | null; delivery: number | null; source: string | null };
-type StaffLog = { branch_id: string; sale_date: string; cash: number; card: number; promptpay: number; delivery: number; cash_counted: number };
+type StaffLog = { branch_id: string; sale_date: string; cash: number; card: number; promptpay: number; delivery: number; hostel_ota?: number | null; cash_counted: number };
 type Expense = { branch_id: string | null; expense_date: string; category: string; amount: number; description: string | null; logged_by_name: string; logged_by_user: string | null; paid_from: string | null };
 type Bistro = { sale_date: string; cash: number; promptpay: number; grab: number; line_man: number };
 type Entry = { employee_id: string; branch_id: string; clock_in: string; clock_out: string | null };
@@ -184,7 +184,7 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       admin.from("branches").select("id, name").eq("org_id", orgId).order("name"),
       admin.from("sales_daily").select("branch_id, sale_date, revenue, cost, profit, bill_count, cash, card, promptpay, delivery, source").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
       admin.from("sales_daily").select("branch_id, revenue").eq("org_id", orgId).gte("sale_date", prev.from).lte("sale_date", prev.to),
-      admin.from("shop_sales_log").select("branch_id, sale_date, cash, card, promptpay, delivery, cash_counted").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
+      admin.from("shop_sales_log").select("branch_id, sale_date, cash, card, promptpay, delivery, hostel_ota, cash_counted").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
       admin.from("expense_entries").select("branch_id, expense_date, category, amount, description, logged_by_name, logged_by_user, paid_from").eq("org_id", orgId).gte("expense_date", from).lte("expense_date", to),
       admin.from("bistro_sales_daily").select("sale_date, cash, promptpay, grab, line_man").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
       admin.from("bistro_sales_daily").select("cash, promptpay, grab, line_man").eq("org_id", orgId).gte("sale_date", prev.from).lte("sale_date", prev.to),
@@ -231,7 +231,7 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
         flags.push({ level: "bad", text: `${b.name} ${dayLabel(log.sale_date)}: cash ${d < 0 ? "short" : "over"} ${baht(Math.abs(d))}` });
       }
       if (silom && silom.source === "silom_live") {
-        const d = n(log.cash) + n(log.card) + n(log.promptpay) + n(log.delivery) - n(silom.revenue);
+        const d = n(log.cash) + n(log.card) + n(log.promptpay) + n(log.delivery) + n(log.hostel_ota) - n(silom.revenue);
         if (Math.abs(d) > SHOP_SALES_TOLERANCE) {
           flags.push({ level: "warn", text: `${b.name} ${dayLabel(log.sale_date)}: staff total differs from Silom by ${d > 0 ? "+" : "−"}${baht(Math.abs(d))}` });
         }

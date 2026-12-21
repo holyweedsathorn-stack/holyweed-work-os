@@ -97,7 +97,9 @@ export function SalesImporter({ branches }: { branches: Branch[] }) {
         setDone(
           `Imported ${res.rowCount} ${unit} for ${res.branchName}.` +
             (res.warnings?.length
-              ? ` ${res.warnings.length} thing(s) worth checking — see above.`
+              ? res.kind === "daily"
+                ? ` ${res.warnings.join(" ")}`
+                : ` ${res.warnings.length} thing(s) worth checking — see above.`
               : "")
         );
         setPreview(null);

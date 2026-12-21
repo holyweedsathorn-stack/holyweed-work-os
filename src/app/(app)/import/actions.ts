@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { parseSilomFile, guessBranchSlug, ParseError } from "@/lib/silom";
 import { parseExpenseFile, categoryLabel } from "@/lib/expenses-sheet";
 import { requireManager } from "@/lib/guard";
+import { bangkokToday } from "@/lib/types";
 
 export type PreviewResult =
   | {
@@ -240,8 +241,14 @@ export async function runImport(formData: FormData): Promise<ImportResult> {
     }
   }
 
+  // A day that's still trading would be saved with half its sales, and the
+  // nightly Silom total never replaces an imported day. Skip it; the nightly
+  // sync fills it, or import it again tomorrow.
+  const openDay = bangkokToday();
+  const skippedOpen = parsed.kind === "daily" ? parsed.rows.filter((r) => r.date >= openDay).length : 0;
+
   if (parsed.kind === "daily") {
-    const rows = parsed.rows.map((r) => ({
+    const rows = parsed.rows.filter((r) => r.date < openDay).map((r) => ({
       org_id: guard.orgId,
       branch_id: branchId,
       sale_date: r.date,
@@ -258,11 +265,10 @@ export async function runImport(formData: FormData): Promise<ImportResult> {
       source: "silom",
     }));
 
-    const { error } = await admin
-      .from("sales_daily")
-      .upsert(rows, { onConflict: "branch_id,sale_date" });
-
-    if (error) return { ok: false, error: error.message };
+    if (rows.length) {
+      const { error } = await admin.from("sales_daily").upsert(rows, { onConflict: "branch_id,sale_date" });
+      if (error) return { ok: false, error: error.message };
+    }
   } else {
     if (!parsed.periodStart || !parsed.periodEnd) {
       return {
@@ -360,7 +366,10 @@ export async function runImport(formData: FormData): Promise<ImportResult> {
   return {
     ok: true,
     kind: parsed.kind,
-    rowCount: parsed.rows.length,
+    rowCount: parsed.rows.length - skippedOpen,
     branchName: branch.name as string,
+    warnings: skippedOpen
+      ? [`Today (${openDay}) was skipped: the shop is still trading. Tonight's Silom sync fills it, or import it again tomorrow.`]
+      : undefined,
   };
 }

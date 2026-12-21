@@ -68,7 +68,8 @@ export async function fillDailySalesFromSnapshots(
     const { date, hour } = bangkokDateHour(s.captured_at);
     if (hour < LATEST_FROM_HOUR) continue;
     const revenue = s.grand_total ?? s.sales;
-    if (revenue == null) continue;
+    // A failed read comes back as 0; don't let it stand for the day.
+    if (revenue == null || Number(revenue) <= 0) continue;
     byDay.set(date, s);
   }
   if (byDay.size === 0) return { filled: [] };

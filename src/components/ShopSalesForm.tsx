@@ -146,7 +146,7 @@ export function ShopSalesForm({
     const v = Number((vals[k] ?? "").replace(/[,\s฿]/g, ""));
     return Number.isFinite(v) && v > 0 ? v : 0;
   };
-  const silomTotal = num("cash") + num("card") + num("promptpay") + num("delivery");
+  const silomTotal = num("cash") + num("card") + num("promptpay") + num("delivery") + num("hostel_ota");
   const has = (k: string) => (vals[k] ?? "").trim() !== "";
   const drawerDiff = num("cash_counted") - num("cash");
   const coins = num("cash_counted") - num("cash_in_bag");
@@ -278,6 +278,8 @@ export function ShopSalesForm({
             <Amount name="promptpay" label="Transfer / PromptPay (Silom)" />
             <Amount name="delivery" label="Delivery (Silom)" />
           </div>
+
+          <Amount name="hostel_ota" label="Hostel OTA (Silom)" hint="Only if the Silom report has a Hostel OTA line." />
 
           <Amount name="profit" label="Profit (Silom), optional" hint="From the Silom report. Left empty, the LINE report uses Silom's figure once it has synced." />
 

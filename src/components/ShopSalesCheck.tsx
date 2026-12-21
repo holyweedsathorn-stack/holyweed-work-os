@@ -20,6 +20,7 @@ type StaffRow = Amounts & {
   sale_date: string;
   cash_counted: number;
   cash_in_bag: number | null;
+  hostel_ota: number | null;
   report_photo_path: string;
   cash_photo_path: string | null;
   notes: string | null;
@@ -63,7 +64,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
   const [{ data: staffRaw, error }, { data: silomRaw }] = await Promise.all([
     supabase
       .from("shop_sales_log")
-      .select("branch_id, sale_date, cash, card, promptpay, delivery, cash_counted, cash_in_bag, report_photo_path, cash_photo_path, notes, recorded_by_name")
+      .select("branch_id, sale_date, cash, card, promptpay, delivery, hostel_ota, cash_counted, cash_in_bag, report_photo_path, cash_photo_path, notes, recorded_by_name")
       .in("branch_id", branchIds)
       .gte("sale_date", from)
       .order("sale_date", { ascending: false })
@@ -129,7 +130,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
       status = <Chip tone="warn">Silom not imported</Chip>;
     } else if (p.source === "silom_live") {
       // Nightly dashboard totals have no payment split: compare the total.
-      const d = METHODS.reduce((x, m) => x + Number(s[m.key]), 0) - Number(p.revenue ?? 0);
+      const d = METHODS.reduce((x, m) => x + Number(s[m.key]), 0) + Number(s.hostel_ota ?? 0) - Number(p.revenue ?? 0);
       if (Math.abs(d) <= SHOP_SALES_TOLERANCE) status = <Chip tone="good">Total matches</Chip>;
       else {
         problems += 1;
@@ -183,11 +184,12 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
         <td className="py-2 pr-2 whitespace-nowrap">{fmtDay(date)}</td>
         <td className="py-2 pr-2">{branchName.get(branchId) ?? "—"}</td>
         <td className="py-2 pr-2 text-right whitespace-nowrap">
-          {s ? baht(total(s)) : <span className="text-inkMuted">—</span>}
+          {s ? baht(total(s) + Number(s.hostel_ota ?? 0)) : <span className="text-inkMuted">—</span>}
           {s && (
             <div className="text-[11px] text-inkMuted">
               {METHODS.filter((m) => Number(s[m.key]) > 0)
                 .map((m) => `${m.label} ${baht(Number(s[m.key]))}`)
+                .concat(Number(s.hostel_ota ?? 0) > 0 ? [`Hostel OTA ${baht(Number(s.hostel_ota))}`] : [])
                 .join(" · ")}
             </div>
           )}
