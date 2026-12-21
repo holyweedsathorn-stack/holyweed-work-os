@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { recordShopSales, type ShopSalesEntry } from "@/app/clock/shop-sales-actions";
+import { getLineReport, recordShopSales, type ShopSalesEntry } from "@/app/clock/shop-sales-actions";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import { SHOP_SALES_DAY_ROLLOVER_HOUR, SHOP_SALES_MAX_DAYS_BACK, SHOP_SALES_TOLERANCE } from "@/lib/shop-sales";
 
@@ -129,6 +129,27 @@ export function ShopSalesForm({
   const logged = new Map(recent.map((r) => [r.saleDate, r]));
   const days = Array.from({ length: SHOP_SALES_MAX_DAYS_BACK }, (_, i) => addDays(defaultDate, -i));
   const [open, setOpen] = useState(!logged.has(defaultDate));
+  const [report, setReport] = useState<{ date: string; text: string } | null>(null);
+  const [reportErr, setReportErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  async function showReport(date: string) {
+    setReportErr(null);
+    setCopied(false);
+    const r = await getLineReport(date);
+    if (r.ok) setReport({ date, text: r.text });
+    else setReportErr(r.error);
+  }
+  // Live figures while typing, for the summary above the photos.
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const num = (k: string) => {
+    const v = Number((vals[k] ?? "").replace(/[,\s฿]/g, ""));
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  };
+  const silomTotal = num("cash") + num("card") + num("promptpay") + num("delivery") + num("hostel_ota");
+  const has = (k: string) => (vals[k] ?? "").trim() !== "";
+  const drawerDiff = num("cash_counted") - num("cash");
+  const coins = num("cash_counted") - num("cash_in_bag");
 
   function submit(formData: FormData) {
     setError(null);
@@ -151,10 +172,12 @@ export function ShopSalesForm({
         return;
       }
       formRef.current?.reset();
+      setVals({});
       setCashPhoto((prev) => clearPicked(prev));
       setReportPhoto((prev) => clearPicked(prev));
       setSaved(`Saved ${fmtDay(String(formData.get("sale_date")))} for ${res.branchName}.`);
       setOpen(false);
+      await showReport(String(formData.get("sale_date")));
       router.refresh();
     });
   }
@@ -172,6 +195,44 @@ export function ShopSalesForm({
         </div>
       )}
 
+      {report && !open && (
+        <div className="rounded-[10px] p-3 mt-2.5" style={{ background: "var(--surface-2)" }}>
+          <div className="text-[12px] font-semibold text-inkSecondary mb-1.5">Report for LINE</div>
+          <pre className="text-[13px] whitespace-pre-wrap m-0 font-sans leading-snug">{report.text}</pre>
+          <div className="flex gap-2 mt-2.5">
+            <a
+              href={`https://line.me/R/share?text=${encodeURIComponent(report.text)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 text-center rounded-[10px] text-[14px] font-bold text-white py-2.5"
+              style={{ background: "#06C755" }}
+            >
+              Send to LINE
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(report.text);
+                  setCopied(true);
+                } catch {
+                  setReportErr("Couldn't copy. Press and hold the text to copy it.");
+                }
+              }}
+              className="rounded-[10px] border px-4 text-[14px] font-semibold"
+              style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+      )}
+      {reportErr && !open && (
+        <p className="text-[12.5px] mt-2 mb-0" style={{ color: "var(--critical)" }}>
+          {reportErr}
+        </p>
+      )}
+
       {!open && (
         <button type="button" onClick={() => setOpen(true)} className="text-[12.5px] font-semibold mt-2" style={{ color: "var(--accent)" }}>
           Log or correct a day
@@ -179,9 +240,17 @@ export function ShopSalesForm({
       )}
 
       {open && (
-        <form ref={formRef} action={submit} className="flex flex-col gap-3 mt-2">
+        <form
+          ref={formRef}
+          action={submit}
+          onInput={(e) => {
+            const t = e.target as HTMLInputElement;
+            if (t.name) setVals((v) => ({ ...v, [t.name]: t.value }));
+          }}
+          className="flex flex-col gap-3 mt-2"
+        >
           <p className="text-[12.5px] text-inkMuted m-0">
-            Copy the totals from Silom&apos;s end-of-day report, then count the cash in the drawer.
+            Copy the totals from Silom&apos;s end-of-day report, count the cash in the drawer, then bag the notes.
           </p>
 
           {error && (
@@ -206,9 +275,13 @@ export function ShopSalesForm({
           <div className="grid grid-cols-2 gap-2.5">
             <Amount name="cash" label="Cash (Silom)" />
             <Amount name="card" label="Card (Silom)" />
-            <Amount name="promptpay" label="PromptPay (Silom)" />
+            <Amount name="promptpay" label="Transfer / PromptPay (Silom)" />
             <Amount name="delivery" label="Delivery (Silom)" />
           </div>
+
+          <Amount name="hostel_ota" label="Hostel OTA (Silom)" hint="Only if the Silom report has a Hostel OTA line." />
+
+          <Amount name="profit" label="Profit (Silom), optional" hint="From the Silom report. Left empty, the LINE report uses Silom's figure once it has synced." />
 
           <Amount
             name="cash_counted"
@@ -221,6 +294,40 @@ export function ShopSalesForm({
               </>
             }
           />
+
+          <Amount
+            name="cash_in_bag"
+            label="Cash put in the money bag"
+            hint="Notes only. The coins stay in the drawer."
+          />
+
+          {(silomTotal > 0 || has("cash_counted")) && (
+            <div className="rounded-[9px] px-3 py-2.5 text-[12.5px] grid gap-1" style={{ background: "var(--surface-2)" }}>
+              <div className="flex justify-between">
+                <span className="text-inkMuted">Silom total</span>
+                <span className="font-semibold">{baht(silomTotal)}</span>
+              </div>
+              {has("cash") && has("cash_counted") && (
+                <div className="flex justify-between">
+                  <span className="text-inkMuted">Drawer vs. Silom cash</span>
+                  <span
+                    className="font-semibold"
+                    style={{ color: Math.abs(drawerDiff) <= SHOP_SALES_TOLERANCE ? "var(--good)" : "var(--critical)" }}
+                  >
+                    {Math.abs(drawerDiff) <= SHOP_SALES_TOLERANCE ? "Matches" : `${drawerDiff < 0 ? "Short" : "Over"} ${baht(Math.abs(drawerDiff))}`}
+                  </span>
+                </div>
+              )}
+              {has("cash_counted") && has("cash_in_bag") && (
+                <div className="flex justify-between">
+                  <span className="text-inkMuted">Coins left in the drawer</span>
+                  <span className="font-semibold" style={{ color: coins < 0 ? "var(--critical)" : undefined }}>
+                    {coins < 0 ? "Bag is more than the cash counted" : baht(coins)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           <PhotoPicker
             label="Photo of the counted cash"
@@ -277,6 +384,13 @@ export function ShopSalesForm({
               </span>
               {r ? (
                 <span className="flex items-center gap-2">
+                  {r.cashInBag != null && <span className="text-inkMuted">bag {baht(r.cashInBag)}</span>}
+                  <button type="button" onClick={() => {
+                      setOpen(false);
+                      void showReport(d);
+                    }} className="font-semibold" style={{ color: "#06C755" }}>
+                    LINE
+                  </button>
                   {(short || over) && (
                     <span className="chip" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
                       Cash {short ? "short" : "over"} {baht(Math.abs(r.cashDiff))}

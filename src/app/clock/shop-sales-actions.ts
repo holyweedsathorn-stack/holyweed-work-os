@@ -7,12 +7,18 @@ import { resolveWorkingBranch } from "@/lib/working-branch";
 import { addDays, bangkokToday } from "@/lib/types";
 import { SHOP_SALES_BUCKET, SHOP_SALES_MAX_DAYS_BACK } from "@/lib/shop-sales";
 
+/** Holy Bistro is part of the Sathorn shop. */
+const BISTRO_BRANCH_SLUG = "sathorn";
+
 export type ShopSalesResult = { ok: true; branchName: string } | { ok: false; error: string };
 
 export type ShopSalesEntry = {
   saleDate: string;
   total: number;
   cashDiff: number;
+  /** Null for days logged before the money bag was asked for. */
+  cashInBag: number | null;
+  coins: number | null;
   recordedByName: string;
 };
 
@@ -25,8 +31,9 @@ function amount(formData: FormData, name: string): number | null {
 
 /**
  * A shop's end-of-day sales, entered by whoever is on shift: the cash, card,
- * PromptPay and delivery totals from Silom's end-of-day report, the cash
- * actually counted in the drawer (float taken out), and a photo of the
+ * PromptPay (transfer) and delivery totals from Silom's end-of-day report,
+ * the cash actually counted in the drawer (float taken out), how much of it
+ * went into the money bag (notes; the coins stay in the drawer), and a photo of the
  * report. Stored in shop_sales_log, one row per branch per day;
  * re-submitting replaces it (and its photo).
  *
@@ -54,14 +61,25 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   const card = amount(formData, "card");
   const promptpay = amount(formData, "promptpay");
   const delivery = amount(formData, "delivery");
-  if (cash === null || card === null || promptpay === null || delivery === null) {
+  const hostelOta = amount(formData, "hostel_ota");
+  if (cash === null || card === null || promptpay === null || delivery === null || hostelOta === null) {
     return { ok: false, error: "Check the amounts: numbers only, no minus signs." };
   }
-  if (cash + card + promptpay + delivery === 0) return { ok: false, error: "Enter the totals from the Silom report." };
+  if (cash + card + promptpay + delivery + hostelOta === 0) return { ok: false, error: "Enter the totals from the Silom report." };
 
   const countedRaw = String(formData.get("cash_counted") ?? "").trim();
   const cashCounted = countedRaw ? amount(formData, "cash_counted") : null;
   if (cashCounted === null) return { ok: false, error: "Count the cash in the drawer and enter it (without the float)." };
+
+  const bagRaw = String(formData.get("cash_in_bag") ?? "").trim();
+  const cashInBag = bagRaw ? amount(formData, "cash_in_bag") : null;
+  if (cashInBag === null) return { ok: false, error: "Enter the cash you put in the money bag (notes only, no coins)." };
+  if (cashInBag > cashCounted) return { ok: false, error: "The money bag can't hold more than the cash you counted." };
+
+  // Optional: the profit line on Silom's end-of-day report, for the LINE report.
+  const profitRaw = String(formData.get("profit") ?? "").trim();
+  const profit = profitRaw ? amount(formData, "profit") : null;
+  if (profitRaw && profit === null) return { ok: false, error: "Check the profit: numbers only." };
 
   const photo = formData.get("report_photo");
   if (!(photo instanceof File) || photo.size === 0) return { ok: false, error: "Take or upload a photo of the Silom end-of-day report." };
@@ -112,6 +130,9 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
       promptpay,
       delivery,
       cash_counted: cashCounted,
+      cash_in_bag: cashInBag,
+      profit,
+      hostel_ota: hostelOta,
       report_photo_path: photoPath,
       cash_photo_path: cashPhotoPath,
       notes,
@@ -150,7 +171,7 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
         org_id: guard.orgId,
         branch_id: branchId,
         sale_date: saleDate,
-        revenue: cash + card + promptpay + delivery,
+        revenue: cash + card + promptpay + delivery + hostelOta,
         cash,
         card,
         promptpay,
@@ -181,7 +202,7 @@ export async function getMyShopSales(): Promise<
     admin.from("branches").select("name").eq("id", branchId).maybeSingle(),
     admin
       .from("shop_sales_log")
-      .select("sale_date, cash, card, promptpay, delivery, cash_counted, recorded_by_name")
+      .select("sale_date, cash, card, promptpay, delivery, hostel_ota, cash_counted, cash_in_bag, recorded_by_name")
       .eq("branch_id", branchId)
       .gte("sale_date", addDays(bangkokToday(), -SHOP_SALES_MAX_DAYS_BACK))
       .order("sale_date", { ascending: false }),
@@ -193,9 +214,94 @@ export async function getMyShopSales(): Promise<
     branchName: (branch?.name as string) ?? "",
     recent: (data ?? []).map((r) => ({
       saleDate: r.sale_date as string,
-      total: Number(r.cash) + Number(r.card) + Number(r.promptpay) + Number(r.delivery),
+      total: Number(r.cash) + Number(r.card) + Number(r.promptpay) + Number(r.delivery) + Number(r.hostel_ota ?? 0),
       cashDiff: Number(r.cash_counted) - Number(r.cash),
+      cashInBag: r.cash_in_bag == null ? null : Number(r.cash_in_bag),
+      coins: r.cash_in_bag == null ? null : Number(r.cash_counted) - Number(r.cash_in_bag),
       recordedByName: r.recorded_by_name as string,
     })),
   };
+}
+
+const fmtNum = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/**
+ * The day's report in the shop's LINE format, for the "Send to LINE" button:
+ *
+ *   21/12/26
+ *
+ *   Total - 6,794.5
+ *   Cash - 4,005
+ *   Credit Card - 2,789.5
+ *   Cash in bag - 4,000
+ *   Profit - 6,166.08
+ *
+ *   Expenses : 105 (trash bag)
+ *
+ * Transfer, delivery, Hostel OTA and (at Sathorn) the bistro's GrabPay and
+ * LINE MAN lines only appear when there were any; Total is all of them. Profit is what
+ * staff copied from the Silom report, else Silom's own figure for that day
+ * once it has synced; the line is left out if neither exists yet.
+ */
+export async function getLineReport(saleDate: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const guard = await requireEmployee("clock.getLineReport", { silent: true });
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return { ok: false, error: "Pick the date." };
+
+  const admin = createAdminClient();
+  const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
+  const dayStart = `${saleDate}T06:00:00+07:00`;
+  const dayEnd = `${addDays(saleDate, 1)}T06:00:00+07:00`;
+  const [{ data: log }, { data: expenses }, { data: snap }, { data: daily }, { data: branch }, { data: bistro }] = await Promise.all([
+    admin
+      .from("shop_sales_log")
+      .select("cash, card, promptpay, delivery, hostel_ota, cash_in_bag, profit")
+      .eq("branch_id", branchId)
+      .eq("sale_date", saleDate)
+      .maybeSingle(),
+    admin
+      .from("expense_entries")
+      .select("amount, description, category")
+      .eq("branch_id", branchId)
+      .eq("expense_date", saleDate)
+      .order("created_at"),
+    admin
+      .from("pos_live_snapshots")
+      .select("profit")
+      .eq("branch_id", branchId)
+      .gte("captured_at", dayStart)
+      .lt("captured_at", dayEnd)
+      .order("captured_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    admin.from("sales_daily").select("profit").eq("branch_id", branchId).eq("sale_date", saleDate).maybeSingle(),
+    admin.from("branches").select("slug").eq("id", branchId).maybeSingle(),
+    // Holy Bistro is at Sathorn; its delivery-app sales don't go through Silom.
+    admin.from("bistro_sales_daily").select("grab, line_man").eq("org_id", guard.orgId).eq("sale_date", saleDate).maybeSingle(),
+  ]);
+  if (!log) return { ok: false, error: "Log this day's sales first." };
+
+  const n = (v: unknown) => Number(v ?? 0);
+  const cash = n(log.cash), card = n(log.card), transfer = n(log.promptpay), delivery = n(log.delivery), ota = n(log.hostel_ota);
+  const atBistro = branch?.slug === BISTRO_BRANCH_SLUG;
+  const grab = atBistro ? n(bistro?.grab) : 0;
+  const lineMan = atBistro ? n(bistro?.line_man) : 0;
+  const profit = log.profit != null ? n(log.profit) : snap?.profit != null ? n(snap.profit) : daily?.profit != null ? n(daily.profit) : null;
+  const [y, m, d] = saleDate.split("-");
+
+  const total = cash + card + transfer + delivery + ota + grab + lineMan;
+  const lines = [`${d}/${m}/${y.slice(2)}`, "", `Total - ${fmtNum(total)}`, `Cash - ${fmtNum(cash)}`, `Credit Card - ${fmtNum(card)}`];
+  if (transfer > 0) lines.push(`Transfer - ${fmtNum(transfer)}`);
+  if (delivery > 0) lines.push(`Delivery - ${fmtNum(delivery)}`);
+  if (ota > 0) lines.push(`Hostel OTA - ${fmtNum(ota)}`);
+  if (grab > 0) lines.push(`GrabPay - ${fmtNum(grab)}`);
+  if (lineMan > 0) lines.push(`LINE MAN - ${fmtNum(lineMan)}`);
+  if (log.cash_in_bag != null) lines.push(`Cash in bag - ${fmtNum(n(log.cash_in_bag))}`);
+  if (profit != null) lines.push(`Profit - ${fmtNum(profit)}`);
+  lines.push("");
+
+  const ex = (expenses ?? []) as { amount: number; description: string | null; category: string | null }[];
+  const what = (e: (typeof ex)[number]) => e.description?.trim() || e.category || "";
+  lines.push(ex.length === 0 ? "Expenses : 0" : `Expenses : ${ex.map((e) => `${fmtNum(n(e.amount))} (${what(e)})`).join(" + ")}`);
+  return { ok: true, text: lines.join("\n") };
 }
