@@ -89,7 +89,8 @@ export default async function HostelDashboardPage({
             <>
               <p className="text-[12px] text-inkMuted mb-3">
                 Earned by night stayed, same as the PMS Reports tab. OTA commission is the real fee where the PMS has it (payout, fee or OTA
-                invoice), otherwise the commission % in PMS Setup. These figures are included in sales and gross profit on the Overview.
+                invoice), otherwise the commission % in PMS Setup. The room money itself is rung through Sathorn&apos;s Silom, so it&apos;s already in shop sales; only the OTA commission is taken off
+                Sathorn&apos;s gross profit.
               </p>
               <div className="grid gap-2.5 grid-cols-2 lg:grid-cols-5">
                 <Mini label="Room revenue + extras" value={fmtTHB(t.roomRev + t.extras - t.discounts)} />
