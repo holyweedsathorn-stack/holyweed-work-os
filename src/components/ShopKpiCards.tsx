@@ -235,7 +235,9 @@ const periodHead = (mode: Mode) => (mode === "day" ? "Day" : mode === "week" ? "
 const partialNote = (mode: Mode) =>
   mode === "day" ? null : (
     <p className="text-[11.5px] text-inkMuted mt-1.5">
-      The first and last {mode} may be cut off by the date range. Compare &quot;per day&quot; for a fair comparison, or pick a longer range at the top.
+      The first and last {mode} may be cut off by the dates.
+      <br />
+      Look at &quot;per day&quot; to compare fairly, or pick a longer range at the top.
     </p>
   );
 
@@ -243,14 +245,31 @@ function H({ children }: { children: React.ReactNode }) {
   return <h4 className="font-display text-[14px] font-semibold mt-5 mb-2 first:mt-0">{children}</h4>;
 }
 
-function Table({ head, rows, foot }: { head: string[]; rows: React.ReactNode[][]; foot?: React.ReactNode[] }) {
+/** Classes for a cell: the first column and any `text` columns are left-aligned and wrap; numbers stay on one line. */
+function cellClass(j: number, text: number[]) {
+  if (j === 0) return "text-left";
+  if (text.includes(j)) return "text-left min-w-[140px] max-w-[260px] whitespace-normal break-words";
+  return "text-right num whitespace-nowrap";
+}
+
+function Table({
+  head,
+  rows,
+  foot,
+  text = [],
+}: {
+  head: string[];
+  rows: React.ReactNode[][];
+  foot?: React.ReactNode[];
+  text?: number[];
+}) {
   return (
     <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
       <table className="w-full text-[12.8px]">
         <thead className="sticky top-0" style={{ background: "var(--surface)" }}>
           <tr className="text-[11.5px] text-inkMuted">
             {head.map((h, i) => (
-              <th key={i} className={`pb-1.5 pr-2 font-semibold ${i === 0 ? "text-left" : "text-right"}`}>
+              <th key={i} className={`pb-1.5 pr-2 font-semibold align-bottom ${i === 0 || text.includes(i) ? "text-left" : "text-right"}`}>
                 {h}
               </th>
             ))}
@@ -260,7 +279,7 @@ function Table({ head, rows, foot }: { head: string[]; rows: React.ReactNode[][]
           {rows.map((r, i) => (
             <tr key={i} style={{ borderTop: "1px solid var(--line)" }}>
               {r.map((c, j) => (
-                <td key={j} className={`py-1.5 pr-2 ${j === 0 ? "text-left" : "text-right num whitespace-nowrap"}`}>
+                <td key={j} className={`py-1.5 pr-2 align-top ${cellClass(j, text)}`}>
                   {c}
                 </td>
               ))}
@@ -271,7 +290,7 @@ function Table({ head, rows, foot }: { head: string[]; rows: React.ReactNode[][]
           <tfoot>
             <tr className="font-semibold" style={{ borderTop: "2px solid var(--line-strong)" }}>
               {foot.map((c, j) => (
-                <td key={j} className={`py-1.5 pr-2 ${j === 0 ? "text-left" : "text-right num whitespace-nowrap"}`}>
+                <td key={j} className={`py-1.5 pr-2 ${cellClass(j, text)}`}>
                   {c}
                 </td>
               ))}
@@ -319,7 +338,9 @@ function RevenueDetail({ d, buckets, mode }: DetailProps) {
             <div>
               <H>By payment type</H>
               <BarList rows={d.payments.map((p) => ({ ...p, label: `${p.label} · ${pct(p.value, d.revenue)}` }))} fmt={fmtTHB} />
-              <p className="text-[11.5px] text-inkMuted mt-1">From the end-of-day sales staff log. Days without a log aren&apos;t split.</p>
+              <p className="text-[11.5px] text-inkMuted mt-1">From the staff end-of-day sales log.
+                <br />
+                Days without a log aren&apos;t included.</p>
             </div>
           )}
           {d.grossSales !== null && (
@@ -482,12 +503,15 @@ function ExpenseDetail({ d, buckets, mode }: DetailProps) {
       ) : (
         <Table
           head={["Date", "Shop", "Category", "What", "By", "Amount"]}
+          text={[1, 2, 3, 4]}
           rows={items.map((x) => [fmtDate(x.date), x.shop, x.category, x.description || muted(), x.by || muted(), fmtTHB(x.amount)])}
           foot={["Total", "", "", "", "", fmtTHB(itemsTotal)]}
         />
       )}
       <p className="text-[11.5px] text-inkMuted mt-2">
-        Shared management expenses are split evenly between the shops; with one shop selected you see its share.
+        Shared management expenses are split evenly between the shops.
+        <br />
+        With one shop selected, you see only its share.
       </p>
     </>
   );
@@ -587,10 +611,26 @@ function Insights({ items }: { items: Insight[] }) {
               <span className="mr-1.5">{TONE[it.tone].icon}</span>
               {it.title}
             </div>
-            <div className="text-[12.5px] text-inkSecondary mt-0.5">{it.detail}</div>
+            {it.detail.map((line, j) => (
+              <div key={j} className="text-[12.5px] text-inkSecondary mt-0.5">
+                {line}
+              </div>
+            ))}
+            {it.list && (
+              <ul className="m-0 mt-0.5 pl-5 list-disc text-[12.5px] text-inkSecondary">
+                {it.list.map((line, j) => (
+                  <li key={j}>{line}</li>
+                ))}
+              </ul>
+            )}
             {it.action && (
-              <div className="text-[12.5px] mt-1" style={{ color: TONE[it.tone].color }}>
-                <b>What to do:</b> {it.action}
+              <div className="text-[12.5px] mt-1.5" style={{ color: TONE[it.tone].color }}>
+                <b>What to do:</b>
+                <ul className="m-0 mt-0.5 pl-5 list-disc">
+                  {it.action.map((line, j) => (
+                    <li key={j}>{line}</li>
+                  ))}
+                </ul>
               </div>
             )}
           </li>

@@ -5,8 +5,12 @@ import { fmtDate } from "@/lib/dates";
 export type Insight = {
   tone: "bad" | "warn" | "info" | "good";
   title: string;
-  detail: string;
-  action?: string;
+  /** Short lines, each shown on its own row. */
+  detail: string[];
+  /** Items such as days or products, shown as a bullet list. */
+  list?: string[];
+  /** Steps to take, one per line. */
+  action?: string[];
 };
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -38,8 +42,9 @@ export function shopInsights(d: KpiData): Insight[] {
         out.push({
           tone: "warn",
           title: `${b.name}: no sales for ${missing.length} day${missing.length > 1 ? "s" : ""}`,
-          detail: `Missing: ${missing.slice(0, 6).map(fmtDate).join(", ")}${missing.length > 6 ? "…" : ""}. Every total here is lower than it really was.`,
-          action: "Import the Silom report for those dates (Import sales), or check the shop was closed.",
+          detail: ["Every total here is lower than it really was.", "Missing days:"],
+          list: [...missing.slice(0, 6).map(fmtDate), ...(missing.length > 6 ? [`…and ${missing.length - 6} more`] : [])],
+          action: ["Import the Silom report for those dates (Import sales).", "Or check if the shop was closed."],
         });
       }
     }
@@ -53,15 +58,19 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "bad",
         title: `Losing ${fmtTHB(-d.net)} after expenses`,
-        detail: `Expenses are ${pc((d.expenseTotal / d.revenue) * 100)} of revenue, but gross profit is only ${pc(gm)}.${top ? ` Biggest cost: ${top.label} (${fmtTHB(top.value)}).` : ""}`,
-        action: top ? `Start with ${top.label}: tap Expenses to see each line and cut or delay what isn't needed.` : undefined,
+        detail: [
+          `Gross profit: ${pc(gm)} of revenue`,
+          `Expenses: ${pc((d.expenseTotal / d.revenue) * 100)} of revenue`,
+          ...(top ? [`Biggest cost: ${top.label} (${fmtTHB(top.value)})`] : []),
+        ],
+        action: top ? [`Start with ${top.label}.`, "Tap Expenses to see each line.", "Cut or delay what isn't needed."] : undefined,
       });
     } else {
       out.push({
         tone: netPct >= 15 ? "good" : "info",
         title: `Keeping ${pc(netPct)} of revenue after expenses`,
-        detail: `${fmtTHB(d.net)} left from ${fmtTHB(d.revenue)} of sales.`,
-        action: netPct < 10 ? "Thin margin: one slow week could tip it into a loss. Watch expenses closely." : undefined,
+        detail: [`${fmtTHB(d.net)} left from ${fmtTHB(d.revenue)} of sales.`],
+        action: netPct < 10 ? ["Thin margin: one slow week could mean a loss.", "Watch expenses closely."] : undefined,
       });
     }
   }
@@ -73,15 +82,19 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: d.revDelta <= -15 ? "bad" : "warn",
         title: `Sales down ${pc(-d.revDelta)} on the previous ${d.span} days`,
-        detail: `${fmtTHB(d.revenue)} now vs ${fmtTHB(d.prevRevenue)} before.${worst && shops.length > 1 ? ` Biggest drop: ${worst.name} (${pc(((worst.revenue - worst.prevRevenue) / worst.prevRevenue) * 100)}).` : ""}`,
-        action: "Open Revenue → Week to see when it started. Check stock-outs, staff on shift and any change nearby.",
+        detail: [
+          `Now: ${fmtTHB(d.revenue)}`,
+          `Before: ${fmtTHB(d.prevRevenue)}`,
+          ...(worst && shops.length > 1 ? [`Biggest drop: ${worst.name} (${pc(((worst.revenue - worst.prevRevenue) / worst.prevRevenue) * 100)})`] : []),
+        ],
+        action: ["Tap Revenue → Weekly to see when it started.", "Check for stock running out.", "Check who was on shift.", "Check for any change nearby."],
       });
     } else if (d.revDelta >= 5) {
       out.push({
         tone: "good",
         title: `Sales up ${pc(d.revDelta)} on the previous ${d.span} days`,
-        detail: `${fmtTHB(d.revenue)} now vs ${fmtTHB(d.prevRevenue)} before.`,
-        action: "Find out what worked (product, promo, staff) and keep doing it.",
+        detail: [`Now: ${fmtTHB(d.revenue)}`, `Before: ${fmtTHB(d.prevRevenue)}`],
+        action: ["Find out what worked (product, promo, staff).", "Keep doing it."],
       });
     }
   }
@@ -94,8 +107,8 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "warn",
         title: `Expenses up ${pc(expGrowth)} while sales ${revGrowth >= 0 ? `rose ${pc(revGrowth)}` : `fell ${pc(-revGrowth)}`}`,
-        detail: `${fmtTHB(d.expenseTotal)} now vs ${fmtTHB(d.prevExpenseTotal)} in the previous ${d.span} days.`,
-        action: "Tap Expenses and look at the biggest lines. Check nothing was paid twice or logged in the wrong period.",
+        detail: [`Now: ${fmtTHB(d.expenseTotal)}`, `Previous ${d.span} days: ${fmtTHB(d.prevExpenseTotal)}`],
+        action: ["Tap Expenses and look at the biggest lines.", "Check nothing was paid twice.", "Check nothing was logged in the wrong month."],
       });
     }
   }
@@ -107,8 +120,9 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "info",
         title: `${big.length === 1 ? "One expense is" : `${big.length} expenses are`} a big part of the total`,
-        detail: big.map((x) => `${x.description || x.category} ${fmtTHB(x.amount)} (${fmtDate(x.date)}, ${x.shop})`).join(" · "),
-        action: "Check these are correct and whether they repeat every month (rent, salary) or were one-off.",
+        detail: [],
+        list: big.map((x) => `${fmtTHB(x.amount)} · ${x.description || x.category} · ${fmtDate(x.date)} · ${x.shop}`),
+        action: ["Check these are correct.", "Do they repeat every month (rent, salary) or were they one-off?"],
       });
     }
   }
@@ -118,8 +132,8 @@ export function shopInsights(d: KpiData): Insight[] {
     out.push({
       tone: "warn",
       title: `Gross margin is ${pc(gm)}`,
-      detail: "Less than about a third of each sale is left after the cost of the goods.",
-      action: "Review supplier prices and the selling price of the low-margin products (tap Gross profit → Products by profit).",
+      detail: ["Less than a third of each sale is left", "after paying for the goods."],
+      action: ["Check supplier prices.", "Check selling prices of low-margin products.", "Tap Gross profit → Products by profit."],
     });
   }
   if (d.grossSales && d.discount && d.grossSales > 0) {
@@ -128,8 +142,8 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "warn",
         title: `Discounts are ${pc(rate)} of sales`,
-        detail: `${fmtTHB(d.discount)} given away out of ${fmtTHB(d.grossSales)}.`,
-        action: "Agree a clear discount rule with staff (who can give what) and check the big ones in Silom.",
+        detail: [`Discounts: ${fmtTHB(d.discount)}`, `Sales before discounts: ${fmtTHB(d.grossSales)}`],
+        action: ["Set a clear discount rule: who can give what.", "Check the big discounts in Silom."],
       });
     }
   }
@@ -145,8 +159,8 @@ export function shopInsights(d: KpiData): Insight[] {
         out.push({
           tone: "warn",
           title: `${lo.b.name} keeps less per sale than ${hi.b.name}`,
-          detail: `Gross margin ${pc(lo.m)} vs ${pc(hi.m)}.`,
-          action: `Compare prices, discounts and the product mix at ${lo.b.name}.`,
+          detail: [`${lo.b.name}: ${pc(lo.m)} gross margin`, `${hi.b.name}: ${pc(hi.m)} gross margin`],
+          action: [`Compare prices at ${lo.b.name}.`, "Compare discounts.", "Compare which products sell there."],
         });
       }
     }
@@ -159,8 +173,8 @@ export function shopInsights(d: KpiData): Insight[] {
         out.push({
           tone: "info",
           title: `Customers spend less per visit at ${lo.b.name}`,
-          detail: `Average bill ${fmtTHB(lo.avg)} vs ${fmtTHB(hi.avg)} at ${hi.b.name}.`,
-          action: `Coach ${lo.b.name} staff to suggest add-ons (pre-rolls, accessories, a bigger size).`,
+          detail: [`${lo.b.name}: ${fmtTHB(lo.avg)} average bill`, `${hi.b.name}: ${fmtTHB(hi.avg)} average bill`],
+          action: [`Coach ${lo.b.name} staff to suggest add-ons:`, "pre-rolls, accessories, a bigger size."],
         });
       }
     }
@@ -171,8 +185,11 @@ export function shopInsights(d: KpiData): Insight[] {
         out.push({
           tone: "info",
           title: `${ratios[0].b.name} spends more for each baht it sells`,
-          detail: `Expenses are ${pc(ratios[0].r)} of revenue there vs ${pc(ratios[ratios.length - 1].r)} at ${ratios[ratios.length - 1].b.name}.`,
-          action: `Tap Expenses and compare the two shops' lines.`,
+          detail: [
+            `${ratios[0].b.name}: expenses ${pc(ratios[0].r)} of revenue`,
+            `${ratios[ratios.length - 1].b.name}: expenses ${pc(ratios[ratios.length - 1].r)} of revenue`,
+          ],
+          action: ["Tap Expenses and compare the two shops' lines."],
         });
       }
     }
@@ -196,8 +213,8 @@ export function shopInsights(d: KpiData): Insight[] {
         out.push({
           tone: "info",
           title: `${best.day} is the best day, ${worst.day} the slowest`,
-          detail: `Average ${fmtTHB(best.avg)} on ${best.day}s vs ${fmtTHB(worst.avg)} on ${worst.day}s.`,
-          action: `Make sure stock and staff are full on ${best.day}s. Try a ${worst.day} promotion, or use ${worst.day}s for restocking and cleaning with fewer staff.`,
+          detail: [`${best.day}s: ${fmtTHB(best.avg)} on average`, `${worst.day}s: ${fmtTHB(worst.avg)} on average`],
+          action: [`${best.day}s: full stock and full staff.`, `${worst.day}s: try a promotion.`, `Or use ${worst.day}s for restocking and cleaning, with fewer staff.`],
         });
       }
     }
@@ -211,8 +228,9 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "info",
         title: `${slow.length} unusually slow day${slow.length > 1 ? "s" : ""}`,
-        detail: `${slow.map((x) => `${fmtDate(x.date)} ${fmtTHB(x.revenue)}`).join(", ")} (average day ${fmtTHB(avg)}).`,
-        action: "Was something wrong (closed early, card machine down, out of stock, rain)? Note it so it doesn't repeat.",
+        detail: [`An average day is ${fmtTHB(avg)}.`],
+        list: slow.map((x) => `${fmtDate(x.date)} · ${fmtTHB(x.revenue)}`),
+        action: ["Was something wrong? Closed early, card machine down, out of stock, rain?", "Note the reason so it doesn't happen again."],
       });
     }
   }
@@ -227,8 +245,9 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "info",
         title: `Top 3 products bring ${pc(share)} of product sales`,
-        detail: top3.map((p) => p.name).join(", "),
-        action: "Never let these run out: set their low-stock level higher and reorder early.",
+        detail: [],
+        list: top3.map((p) => `${p.name} · ${fmtTHB(p.revenue)}`),
+        action: ["Never let these run out.", "Set their low-stock level higher.", "Reorder early."],
       });
     }
     const lowMargin = sorted
@@ -239,8 +258,9 @@ export function shopInsights(d: KpiData): Insight[] {
       out.push({
         tone: "warn",
         title: "Best sellers with a low margin",
-        detail: lowMargin.map((p) => `${p.name} (${pc(((p.profit ?? 0) / p.revenue) * 100)})`).join(", "),
-        action: "Raise the price a little or find a cheaper supplier: they sell well, so a small change adds up.",
+        detail: [],
+        list: lowMargin.map((p) => `${p.name} · ${pc(((p.profit ?? 0) / p.revenue) * 100)} margin`),
+        action: ["Raise the price a little, or find a cheaper supplier.", "They sell well, so a small change adds up."],
       });
     }
   }
@@ -252,8 +272,8 @@ export function shopInsights(d: KpiData): Insight[] {
     out.push({
       tone: "info",
       title: `${pc((cash / paid) * 100)} of sales are cash`,
-      detail: `${fmtTHB(cash)} in cash out of ${fmtTHB(paid)} logged by staff.`,
-      action: "Check the daily cash count photo and the Cash count column in Staff sales vs. Silom every day.",
+      detail: [`Cash: ${fmtTHB(cash)}`, `All payments logged by staff: ${fmtTHB(paid)}`],
+      action: ["Check the cash count photo every day.", "Check the Cash count column in Staff sales vs. Silom."],
     });
   }
 
