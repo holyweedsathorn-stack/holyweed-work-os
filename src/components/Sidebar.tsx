@@ -38,7 +38,6 @@ const NAV_ITEMS: NavEntry[] = [
     items: [
       { href: "/shop", label: "Shop dashboard", icon: "chart" },
       { href: "/reports", label: "Reports", icon: "report" },
-      { href: "/report", label: "Monthly report", icon: "report" },
       { href: "/currency-log", label: "Currency Log", icon: "exchange" },
       { href: "/expenses", label: "Expenses", icon: "receipt" },
       { href: "/import", label: "Import sales", icon: "upload" },
@@ -59,13 +58,13 @@ const NAV_ITEMS: NavEntry[] = [
     icon: "dots",
     items: [
       { href: "/marketing", label: "Marketing", icon: "megaphone" },
-      { href: "/checklist", label: "Checklist", icon: "checklist" },
-      { href: "/projects", label: "Projects", icon: "kanban" },
     ],
   },
 ];
 
 function isActive(pathname: string, href: string) {
+  // The monthly report lives under the Reports menu item.
+  if (href === "/reports" && pathname === "/report") return true;
   return pathname === href || pathname.startsWith(href + "/");
 }
 

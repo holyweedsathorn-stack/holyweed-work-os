@@ -129,37 +129,3 @@ export async function reopenTask(taskId: string): Promise<TaskResult> {
   revalidatePath("/tasks");
   return { ok: true };
 }
-
-/** Let the assignee move their own project along the board. */
-export async function updateMyProjectStatus(
-  projectId: string,
-  status: "todo" | "inprogress" | "review" | "done"
-): Promise<TaskResult> {
-  const me = await currentEmployee();
-  if (!me) return { ok: false, error: "You are not signed in as a team member." };
-
-  const valid = ["todo", "inprogress", "review", "done"];
-  if (!valid.includes(status)) return { ok: false, error: "Unknown status." };
-
-  const admin = createAdminClient();
-
-  const { data: project } = await admin
-    .from("projects")
-    .select("id, org_id, assigned_employee_id:assignee_employee_id")
-    .eq("id", projectId)
-    .maybeSingle();
-
-  if (!project || project.org_id !== me.orgId) {
-    return { ok: false, error: "That project doesn't exist." };
-  }
-  if (project.assigned_employee_id !== me.employeeId) {
-    return { ok: false, error: "That project is assigned to someone else." };
-  }
-
-  const { error } = await admin.from("projects").update({ status }).eq("id", projectId);
-  if (error) return { ok: false, error: error.message };
-
-  revalidatePath("/clock");
-  revalidatePath("/projects");
-  return { ok: true };
-}

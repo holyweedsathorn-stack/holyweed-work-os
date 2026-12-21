@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getAuthContext } from "@/lib/auth-context";
 import { ClockButton } from "@/components/ClockButton";
-import { StaffTasks, type OneOffTask, type MyProject } from "@/components/StaffTasks";
+import { StaffTasks, type OneOffTask } from "@/components/StaffTasks";
 import { RequestForm } from "@/components/RequestForm";
 import { ReceivedItemForm } from "@/components/ReceivedItemForm";
 import { ReceivedItemsFeed } from "@/components/ReceivedItemsFeed";
@@ -20,7 +20,6 @@ import { EnableNotifications } from "@/components/EnableNotifications";
 import { MyShifts } from "@/components/MyShifts";
 import { ShiftChecklists } from "@/components/ShiftChecklists";
 import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
-import { ChatWidget } from "@/components/ChatWidget";
 import { LineShareHost } from "@/components/ShareToLine";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { listRecentExpenses } from "@/app/clock/expense-actions";
@@ -77,7 +76,6 @@ export default async function ClockPage({
     { data: employee },
     { data: entries },
     { data: tasksRaw },
-    { data: projectsRaw },
     { data: myShiftRows },
     { data: shiftTypeRows },
     { data: branchRows },
@@ -98,7 +96,7 @@ export default async function ClockPage({
       .order("clock_in", { ascending: false })
       .limit(10)
       .returns<TimeEntry[]>(),
-    // Tasks and projects only show on the Shift tab, requests on Schedule.
+    // Tasks only show on the Shift tab, requests on Schedule.
     tab !== "shift"
       ? Promise.resolve({ data: [] as any[] })
       : supabase
@@ -113,13 +111,6 @@ export default async function ClockPage({
       )
       .order("due_date", { ascending: true })
       .limit(200),
-    tab !== "shift"
-      ? Promise.resolve({ data: [] as any[] })
-      : supabase
-      .from("projects")
-      .select("id, title, status, due_date, assignee_employee_id")
-      .eq("assignee_employee_id", me.employee_id)
-      .neq("status", "done"),
     supabase
       .from("shifts")
       .select("shift_date, shift_type, branch_id")
@@ -185,13 +176,6 @@ export default async function ClockPage({
       photoAttached: !!t.completion_photo_path,
     }));
 
-  const projects: MyProject[] = (projectsRaw ?? []).map((p: any) => ({
-    id: p.id,
-    title: p.title,
-    status: p.status,
-    due: p.due_date ? fmtDateBKK(p.due_date) : null,
-  }));
-
   const checklistsDue =
     !!open && !("error" in shiftChecklists) && shiftChecklists.checklists.some((c) => !c.submission);
   const sectionTitle = (title: string, sub?: string) => (
@@ -203,7 +187,6 @@ export default async function ClockPage({
 
   return (
     <div className="min-h-screen flex justify-center px-4 pt-8" style={{ background: "var(--bg)", paddingBottom: 96 }}>
-      <ChatWidget currentUserName={employee?.full_name ?? me.full_name} minBottom={76} />
       <LineShareHost />
       <div className="w-full max-w-sm flex flex-col gap-5">
         <div className="flex items-center gap-3">
@@ -254,14 +237,12 @@ export default async function ClockPage({
             {open ? (
               <StaffTasks
                 tasks={tasks}
-                projects={projects}
                 hideEmptyMessage={
                   !("error" in shiftChecklists) && shiftChecklists.checklists.some((c) => !c.submission)
                 }
               />
             ) : (
               (tasks.length > 0 ||
-                projects.length > 0 ||
                 (!("error" in shiftChecklists) && shiftChecklists.checklists.length > 0)) && (
                 <div className="card">
                   <p className="text-[13px] text-inkMuted">

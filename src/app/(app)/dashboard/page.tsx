@@ -2,22 +2,18 @@ import { createClient } from "@/lib/supabase/server";
 import { Topbar } from "@/components/Topbar";
 import { ShopKpiCards } from "@/components/ShopKpiCards";
 import { loadShopKpi } from "@/lib/shop-kpi";
+import Link from "next/link";
 import { Icon } from "@/components/Icons";
+import { loadNeedsAttention } from "@/lib/needs-attention";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { PulseBar } from "@/components/PulseBar";
 import { EnableNotifications } from "@/components/EnableNotifications";
 import { AnnouncementForm } from "@/components/AnnouncementForm";
 import { resolveRange } from "@/lib/range";
-import { fmtTHB, type Branch, type Employee, type ActivityLogEntry, type Alert } from "@/lib/types";
+import { fmtTHB, type Branch, type Employee } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const KIND_COLOR: Record<string, string> = {
-  sale: "var(--good)",
-  ops: "var(--accent)",
-  stock: "var(--accent2)",
-  alert: "var(--critical)",
-};
 
 export default async function OverviewPage({
   searchParams,
@@ -32,20 +28,11 @@ export default async function OverviewPage({
   const [
     { data: branches },
     { data: employeesAll },
-    { data: activity },
-    { data: alerts },
     { data: openEntries },
     { kpi },
   ] = await Promise.all([
     supabase.from("branches").select("*").returns<Branch[]>(),
     supabase.from("employees").select("*").returns<Employee[]>(),
-    supabase
-      .from("activity_log")
-      .select("*, employee:employees(full_name)")
-      .order("occurred_at", { ascending: false })
-      .limit(10)
-      .returns<ActivityLogEntry[]>(),
-    supabase.from("alerts").select("*").eq("resolved", false).returns<Alert[]>(),
     supabase.from("time_entries").select("employee_id, branch_id").is("clock_out", null),
     loadShopKpi(supabase, branch, range),
   ]);
@@ -65,12 +52,7 @@ export default async function OverviewPage({
     (branches ?? []).map((b) => [b.id, kpi.branches.find((x) => x.slug === b.slug)?.revenue ?? 0])
   );
 
-  const feedItems = (activity ?? []).filter(
-    (a) => branch === "all" || branchById[a.branch_id]?.slug === branch
-  );
-  const alertItems = (alerts ?? []).filter(
-    (a) => branch === "all" || !a.branch_id || branchById[a.branch_id ?? ""]?.slug === branch
-  );
+  const attention = await loadNeedsAttention(supabase, (branches ?? []) as Branch[], branch);
 
   const rangeLabel =
     range.preset === "today"
@@ -129,63 +111,42 @@ export default async function OverviewPage({
             })}
         </div>
 
-        <div className="grid gap-3.5 mt-3.5 items-start grid-cols-1 lg:grid-cols-[2fr_1fr]">
-          <div className="card">
-            <div className="flex items-baseline justify-between mb-3.5">
-              <h3 className="font-display text-[15px] font-semibold">Live activity</h3>
-            </div>
-            <div>
-              {feedItems.map((a) => (
-                <div key={a.id} className="flex gap-2.5 py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
-                  <div
-                    className="w-[7px] h-[7px] rounded-full mt-1.5 flex-none"
-                    style={{ background: KIND_COLOR[a.kind] }}
-                  />
-                  <div>
-                    <div className="text-[13px]">
-                      <b className="font-semibold">{a.employee?.full_name}</b> {a.message}
-                    </div>
-                    <div className="text-[11.5px] text-inkMuted mt-0.5">
-                      {new Date(a.occurred_at).toLocaleTimeString("en-GB", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        timeZone: "Asia/Bangkok",
-                      })}{" "}
-                      · {branchById[a.branch_id]?.name}
-                    </div>
-                  </div>
-                </div>
-              ))}
-              {feedItems.length === 0 && (
-                <p className="text-inkMuted text-[13px]">No activity yet for this branch.</p>
-              )}
-            </div>
+        <div className="card mt-3.5">
+          <div className="flex items-baseline justify-between gap-2 mb-1">
+            <h3 className="font-display text-[15px] font-semibold">Needs attention</h3>
+            <span className="text-[12px] text-inkMuted">checked every time you open this page</span>
           </div>
-
-          <div className="card">
-            <h3 className="font-display text-[15px] font-semibold mb-3.5">Needs attention</h3>
-            {alertItems.map((a) => (
-              <div
-                key={a.id}
-                className="flex gap-2.5 py-2.5 items-start"
-                style={{ borderTop: "1px solid var(--line)" }}
-              >
+          {attention.length === 0 ? (
+            <p className="text-[13px] m-0 py-2" style={{ color: "var(--good)" }}>
+              ✓ All good: sales logged, cash matches, checklists done, nothing waiting.
+            </p>
+          ) : (
+            attention.map((a, i) => (
+              <div key={i} className="flex gap-2.5 py-3 items-start" style={{ borderTop: i ? "1px solid var(--line)" : undefined }}>
                 <div
                   className="w-[26px] h-[26px] rounded-[8px] flex items-center justify-center flex-none"
-                  style={{ background: `var(--${a.severity}-soft)`, color: `var(--${a.severity})` }}
+                  style={
+                    a.tone === "info"
+                      ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                      : { background: `var(--${a.tone}-soft)`, color: `var(--${a.tone})` }
+                  }
                 >
                   <Icon name="warn" className="w-3.5 h-3.5" />
                 </div>
-                <div>
-                  <div className="text-[12.8px] font-semibold">{a.title}</div>
-                  <div className="text-[11.8px] text-inkMuted mt-0.5">{a.sub}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13.5px] font-semibold">{a.title}</div>
+                  {a.lines.map((l, j) => (
+                    <div key={j} className="text-[12.5px] text-inkMuted mt-0.5">
+                      {l}
+                    </div>
+                  ))}
                 </div>
+                <Link href={a.href} className="text-[12.5px] font-semibold whitespace-nowrap flex-none" style={{ color: "var(--accent)" }}>
+                  {a.cta} ›
+                </Link>
               </div>
-            ))}
-            {alertItems.length === 0 && (
-              <p className="text-inkMuted text-[13px]">Nothing needs attention right now.</p>
-            )}
-          </div>
+            ))
+          )}
         </div>
       </div>
     </>
