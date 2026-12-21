@@ -37,6 +37,7 @@ const NAV_ITEMS: NavEntry[] = [
     icon: "chart",
     items: [
       { href: "/shop", label: "Shop dashboard", icon: "chart" },
+      { href: "/hostel-dashboard", label: "Hostel dashboard", icon: "bed" },
       { href: "/stock", label: "Stock & shrinkage", icon: "scale" },
       { href: "/cash-check", label: "Cash short/over", icon: "receipt" },
       { href: "/reports", label: "Reports", icon: "report" },
