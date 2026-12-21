@@ -41,6 +41,7 @@ const NAV_ITEMS: NavEntry[] = [
       { href: "/report", label: "Monthly report", icon: "report" },
       { href: "/currency-log", label: "Currency Log", icon: "exchange" },
       { href: "/expenses", label: "Expenses", icon: "receipt" },
+      { href: "/money", label: "Cash & banks", icon: "scale" },
       { href: "/import", label: "Import sales", icon: "upload" },
       { href: "/reconciliation", label: "Reconciliation", icon: "scale" },
     ],
