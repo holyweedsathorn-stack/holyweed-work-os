@@ -84,7 +84,8 @@ function occupancy(stays: Stay[], from: string, to: string, today: string) {
   };
 }
 
-export async function loadHostelDashboard(admin: SupabaseClient, orgId: string, from: string, to: string) {
+/** `branchIds` limits it to those shops' hostels; null = all. */
+export async function loadHostelDashboard(admin: SupabaseClient, orgId: string, from: string, to: string, branchIds: string[] | null = null) {
   const today = bangkokToday();
   const span = days(from, to).length;
   const prevFrom = addDays(from, -span);
@@ -92,21 +93,24 @@ export async function loadHostelDashboard(admin: SupabaseClient, orgId: string, 
   const fromTs = `${prevFrom}T00:00:00+07:00`;
   const toTs = `${addDays(to, 1)}T00:00:00+07:00`;
 
-  const [{ data: rows, error }, { data: ext }] = await Promise.all([
-    admin
-      .from("hostel_stays")
-      .select("room_type, booking_source, payment_method, amount_thb, checked_in_at, checked_out_at, expected_checkout_date")
-      .eq("org_id", orgId)
-      .lt("checked_in_at", toTs)
-      .or(`checked_out_at.is.null,checked_out_at.gte.${fromTs}`)
-      .limit(5000),
-    admin
-      .from("hostel_stay_extensions")
-      .select("amount_thb, payment_method, nights, created_at")
-      .eq("org_id", orgId)
-      .gte("created_at", `${from}T00:00:00+07:00`)
-      .lt("created_at", toTs),
-  ]);
+  let staysQ = admin
+    .from("hostel_stays")
+    .select("room_type, booking_source, payment_method, amount_thb, checked_in_at, checked_out_at, expected_checkout_date")
+    .eq("org_id", orgId)
+    .lt("checked_in_at", toTs)
+    .or(`checked_out_at.is.null,checked_out_at.gte.${fromTs}`)
+    .limit(5000);
+  let extQ = admin
+    .from("hostel_stay_extensions")
+    .select("amount_thb, payment_method, nights, created_at")
+    .eq("org_id", orgId)
+    .gte("created_at", `${from}T00:00:00+07:00`)
+    .lt("created_at", toTs);
+  if (branchIds) {
+    staysQ = staysQ.in("branch_id", branchIds);
+    extQ = extQ.in("branch_id", branchIds);
+  }
+  const [{ data: rows, error }, { data: ext }] = await Promise.all([staysQ, extQ]);
   if (error) throw new Error(error.message);
   const stays = (rows ?? []) as Stay[];
 
