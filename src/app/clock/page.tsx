@@ -22,6 +22,8 @@ import { ShiftChecklists } from "@/components/ShiftChecklists";
 import { getMyShiftChecklists } from "@/app/clock/shift-checklist-actions";
 import { LineShareHost } from "@/components/ShareToLine";
 import { ExpenseForm } from "@/components/ExpenseForm";
+import { StockCount } from "@/components/StockCount";
+import { getStockCountForm } from "@/app/clock/stock-actions";
 import { listRecentExpenses } from "@/app/clock/expense-actions";
 import { ShopSalesForm } from "@/components/ShopSalesForm";
 import { getMyShopSales } from "@/app/clock/shop-sales-actions";
@@ -72,6 +74,7 @@ export default async function ClockPage({
   const [
     shiftChecklists,
     expenses,
+    stockForm,
     shopSales,
     { data: employee },
     { data: entries },
@@ -83,6 +86,7 @@ export default async function ClockPage({
   ] = await Promise.all([
     getMyShiftChecklists(),
     tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
+    tab === "stock" ? getStockCountForm() : Promise.resolve(null),
     tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
     supabase
       .from("employees")
@@ -349,6 +353,13 @@ export default async function ClockPage({
             ) : (
               <ExpenseForm today={today} minDate={addDays(today, -7)} branchName={expenses.branchName} recent={expenses.items} />
             )}
+            {stockForm && "error" in stockForm ? (
+              <div className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
+                Couldn&apos;t load the stock count: {stockForm.error}
+              </div>
+            ) : stockForm ? (
+              <StockCount form={stockForm} />
+            ) : null}
             <ReceivedItemForm />
             {sectionTitle("Received & low stock", "Photo history, all branches")}
             <ReceivedItemsFeed />
