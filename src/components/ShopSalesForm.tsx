@@ -21,7 +21,76 @@ function fmtDay(date: string) {
 
 const baht = (n: number) => `฿${Math.round(n).toLocaleString("en-US")}`;
 
-function Amount({ name, label, hint }: { name: string; label: string; hint?: string }) {
+type Picked = { file: File; url: string } | null;
+
+function pick(prev: Picked, f: File | undefined): Picked {
+  if (!f) return prev;
+  if (prev) URL.revokeObjectURL(prev.url);
+  return { file: f, url: URL.createObjectURL(f) };
+}
+
+function clearPicked(prev: Picked): Picked {
+  if (prev) URL.revokeObjectURL(prev.url);
+  return null;
+}
+
+const pickButton = "flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold";
+const pickStyle = { borderColor: "var(--line-strong)", background: "var(--surface)" };
+
+/** A required photo: take one with the camera or upload one from the phone, with a preview. */
+function PhotoPicker({
+  label,
+  hint,
+  picked,
+  onPick,
+}: {
+  label: string;
+  hint: string;
+  picked: Picked;
+  onPick: (f: File | undefined) => void;
+}) {
+  return (
+    <div className="text-[12px] font-semibold text-inkSecondary">
+      {label}
+      <div className="flex gap-2 mt-1.5">
+        <label className={pickButton} style={pickStyle}>
+          📷 Take photo
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              onPick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        <label className={pickButton} style={pickStyle}>
+          🖼️ Upload photo
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              onPick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      <span className="block text-[11.5px] font-normal text-inkMuted mt-1">
+        {picked ? "✓ Photo added. Tap a button again to change it." : `Required. ${hint}`}
+      </span>
+      {picked && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={picked.url} alt={label} className="rounded-[9px] max-h-56 object-contain mt-2" />
+      )}
+    </div>
+  );
+}
+
+function Amount({ name, label, hint }: { name: string; label: string; hint?: React.ReactNode }) {
   return (
     <label className="text-[12px] font-semibold text-inkSecondary block">
       {label}
@@ -53,18 +122,8 @@ export function ShopSalesForm({
   const [working, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [cashPhoto, setCashPhoto] = useState<File | null>(null);
-  const [cashPreview, setCashPreview] = useState<string | null>(null);
-
-  function pickCashPhoto(f: File | undefined) {
-    if (!f) return;
-    setCashPhoto(f);
-    setCashPreview((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(f);
-    });
-  }
+  const [cashPhoto, setCashPhoto] = useState<Picked>(null);
+  const [reportPhoto, setReportPhoto] = useState<Picked>(null);
 
   const defaultDate = bangkokHour < SHOP_SALES_DAY_ROLLOVER_HOUR ? addDays(today, -1) : today;
   const logged = new Map(recent.map((r) => [r.saleDate, r]));
@@ -78,29 +137,22 @@ export function ShopSalesForm({
       setError("Take or upload a photo of the counted cash.");
       return;
     }
+    if (!reportPhoto) {
+      setError("Take or upload a photo of the Silom end-of-day report.");
+      return;
+    }
     start(async () => {
-      const smallCash = await shrinkPhoto(cashPhoto);
-      formData.set("cash_photo", smallCash ? new File([smallCash], "cash.jpg", { type: "image/jpeg" }) : cashPhoto);
-      const original = formData.get("report_photo");
-      if (original instanceof File && original.size > 0) {
-        const small = await shrinkPhoto(original);
-        if (small) formData.set("report_photo", new File([small], "report.jpg", { type: "image/jpeg" }));
-      }
+      const [smallCash, smallReport] = await Promise.all([shrinkPhoto(cashPhoto.file), shrinkPhoto(reportPhoto.file)]);
+      formData.set("cash_photo", smallCash ? new File([smallCash], "cash.jpg", { type: "image/jpeg" }) : cashPhoto.file);
+      formData.set("report_photo", smallReport ? new File([smallReport], "report.jpg", { type: "image/jpeg" }) : reportPhoto.file);
       const res = await recordShopSales(formData);
       if (!res.ok) {
         setError(res.error);
         return;
       }
       formRef.current?.reset();
-      setPreview((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
-      setCashPhoto(null);
-      setCashPreview((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      setCashPhoto((prev) => clearPicked(prev));
+      setReportPhoto((prev) => clearPicked(prev));
       setSaved(`Saved ${fmtDay(String(formData.get("sale_date")))} for ${res.branchName}.`);
       setOpen(false);
       router.refresh();
@@ -160,71 +212,29 @@ export function ShopSalesForm({
 
           <Amount
             name="cash_counted"
-            label="Cash counted in the drawer"
-            hint="Count all the cash, then take out the starting float."
+            label="Cash in the drawer, without the float"
+            hint={
+              <>
+                Count all the cash, then take out the starting float.
+                <br />
+                Example: drawer ฿12,000 − float ฿2,000 = enter ฿10,000.
+              </>
+            }
           />
 
-          <div className="text-[12px] font-semibold text-inkSecondary">
-            Photo of the counted cash
-            <div className="flex gap-2 mt-1.5">
-              <label className="flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold" style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}>
-                📷 Take photo
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => {
-                    pickCashPhoto(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <label className="flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold" style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}>
-                🖼️ Upload photo
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    pickCashPhoto(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            </div>
-            <span className="block text-[11.5px] font-normal text-inkMuted mt-1">
-              {cashPhoto ? "Photo added. Tap again to change it." : "Required: spread the counted notes so they can be read."}
-            </span>
-          </div>
-          {cashPreview && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={cashPreview} alt="Counted cash" className="rounded-[9px] max-h-56 object-contain self-start" />
-          )}
+          <PhotoPicker
+            label="Photo of the counted cash"
+            hint="Spread the counted notes so they can be read."
+            picked={cashPhoto}
+            onPick={(f) => setCashPhoto((prev) => pick(prev, f))}
+          />
 
-          <label className="text-[12px] font-semibold text-inkSecondary block">
-            Photo of the Silom end-of-day report
-            <input
-              name="report_photo"
-              type="file"
-              accept="image/*"
-              capture="environment"
-              required
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                setPreview((prev) => {
-                  if (prev) URL.revokeObjectURL(prev);
-                  return f ? URL.createObjectURL(f) : null;
-                });
-              }}
-              className="w-full rounded-[9px] border px-3 py-2 text-[14px] mt-1.5"
-              style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
-            />
-          </label>
-          {preview && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={preview} alt="Silom report" className="rounded-[9px] max-h-56 object-contain self-start" />
-          )}
+          <PhotoPicker
+            label="Photo of the Silom end-of-day report"
+            hint="The whole report, with the totals readable."
+            picked={reportPhoto}
+            onPick={(f) => setReportPhoto((prev) => pick(prev, f))}
+          />
 
           <label className="text-[12px] font-semibold text-inkSecondary block">
             Note (optional)
