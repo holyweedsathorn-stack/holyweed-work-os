@@ -7,6 +7,7 @@ import { resolveRange, daysBetween, CATEGORY_LABEL } from "@/lib/range";
 import { fmtTHB, addDays, type Branch } from "@/lib/types";
 import { pickNonOverlappingWindows, skippedNote, type Window } from "@/lib/windows";
 import { LiveSalesStrip } from "@/components/LiveSalesStrip";
+import { ShopKpiCards, type KpiBranch, type KpiDay, type KpiExpenseItem } from "@/components/ShopKpiCards";
 import { fmtDate as fmtDdMmYyyy } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +27,14 @@ export default async function ShopPage({
   const prevTo = addDays(range.from, -1);
   const prevFrom = addDays(prevTo, -(span - 1));
 
-  const [{ data: branches }, { data: sales }, { data: expenses }, { data: productSales }, { data: liveSnapshots }] =
+  const [
+    { data: branches },
+    { data: sales },
+    { data: expenses },
+    { data: productSales },
+    { data: liveSnapshots },
+    { data: expenseEntries },
+  ] =
     await Promise.all([
       supabase.from("branches").select("*").returns<Branch[]>(),
       supabase
@@ -48,6 +56,12 @@ export default async function ShopPage({
         .select("*")
         .order("captured_at", { ascending: false })
         .limit(20),
+      // The individual expenses behind the daily totals, for the Expenses details.
+      supabase
+        .from("expense_entries")
+        .select("branch_id, expense_date, category, amount, description, logged_by_name")
+        .gte("expense_date", range.from)
+        .lte("expense_date", range.to),
     ]);
 
   const latestSnapshotByBranch = new Map<string, any>();
@@ -67,6 +81,28 @@ export default async function ShopPage({
   let grossProfit = 0;
   let haveProfit = false;
   let prevRevenue = 0;
+
+  const scopeBranches = (branches ?? [])
+    .filter((b) => branch === "all" || b.slug === branch)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const perBranch = new Map<string, KpiBranch>(
+    scopeBranches.map((b) => [
+      b.id,
+      { slug: b.slug, name: b.name, revenue: 0, prevRevenue: 0, cost: 0, profit: null, bills: 0, expenses: 0 },
+    ])
+  );
+  const perDay = new Map<string, KpiDay>();
+  const day = (date: string) => {
+    let x = perDay.get(date);
+    if (!x) {
+      x = { date, byBranch: {}, revenue: 0, cost: 0, profit: null, bills: 0, expenses: 0 };
+      perDay.set(date, x);
+    }
+    return x;
+  };
+  const payTotals = { cash: 0, card: 0, promptpay: 0, delivery: 0 };
+  let grossSales: number | null = null;
+  let discount: number | null = null;
 
   for (const row of sales ?? []) {
     const slug = branchById[row.branch_id]?.slug;
@@ -89,8 +125,31 @@ export default async function ShopPage({
         grossProfit += Number(row.profit) || 0;
         haveProfit = true;
       }
+
+      const rowCost = Number(row.cost) || 0;
+      const bills = Number(row.bill_count) || 0;
+      const b = perBranch.get(row.branch_id);
+      if (b) {
+        b.revenue += rev;
+        b.cost += rowCost;
+        b.bills += bills;
+        if (row.profit != null) b.profit = (b.profit ?? 0) + (Number(row.profit) || 0);
+      }
+      const dd = day(row.sale_date);
+      dd.byBranch[slug] = (dd.byBranch[slug] ?? 0) + rev;
+      dd.revenue += rev;
+      dd.cost += rowCost;
+      dd.bills += bills;
+      if (row.profit != null) dd.profit = (dd.profit ?? 0) + (Number(row.profit) || 0);
+      for (const k of Object.keys(payTotals) as (keyof typeof payTotals)[]) {
+        payTotals[k] += Number(row[k]) || 0;
+      }
+      if (row.gross_sales != null) grossSales = (grossSales ?? 0) + (Number(row.gross_sales) || 0);
+      if (row.discount != null) discount = (discount ?? 0) + (Number(row.discount) || 0);
     } else if (row.sale_date >= prevFrom && row.sale_date <= prevTo) {
       prevRevenue += Number(row.revenue) || 0;
+      const b = perBranch.get(row.branch_id);
+      if (b) b.prevRevenue += Number(row.revenue) || 0;
     }
   }
 
@@ -108,6 +167,38 @@ export default async function ShopPage({
     const amt = Number(e.amount) || 0;
     expenseTotals.set(label, (expenseTotals.get(label) ?? 0) + amt);
     dailyExpense.set(e.expense_date, (dailyExpense.get(e.expense_date) ?? 0) + amt);
+    const b = perBranch.get(e.branch_id);
+    if (b) b.expenses += amt;
+    day(e.expense_date).expenses += amt;
+  }
+
+  // Each expense line: the staff/sheet log for days it covers, plus any
+  // imported expense rows (which aren't itemised anywhere else).
+  const shareOfShared = 1 / Math.max(1, (branches ?? []).length);
+  const expenseItems: KpiExpenseItem[] = [];
+  for (const e of (expenseEntries ?? []) as any[]) {
+    const shared = !e.branch_id;
+    if (!shared && !inBranch(e.branch_id)) continue;
+    const share = shared && branch !== "all";
+    expenseItems.push({
+      date: e.expense_date,
+      shop: shared ? "Shared" : (branchById[e.branch_id]?.name ?? "—"),
+      category: CATEGORY_LABEL[e.category] ?? e.category,
+      description: (e.description ?? "") + (share ? " (this shop's share)" : ""),
+      amount: (Number(e.amount) || 0) * (share ? shareOfShared : 1),
+      by: e.logged_by_name ?? "",
+    });
+  }
+  for (const e of scopedExpenses as any[]) {
+    if (e.source === "log") continue;
+    expenseItems.push({
+      date: e.expense_date,
+      shop: e.branch_id ? (branchById[e.branch_id]?.name ?? "—") : "Shared",
+      category: CATEGORY_LABEL[e.category] ?? e.category,
+      description: e.description ?? "",
+      amount: Number(e.amount) || 0,
+      by: e.source === "manual" ? "Entered" : "Imported",
+    });
   }
 
   const expenseTotal = [...expenseTotals.values()].reduce((s, v) => s + v, 0);
@@ -120,7 +211,6 @@ export default async function ShopPage({
     }));
 
   const netAfterExpenses = (haveProfit ? grossProfit : revenue - cost) - expenseTotal;
-  const margin = revenue ? ((grossProfit / revenue) * 100).toFixed(1) : "0.0";
 
   // ------------------------------------------------------------- products
   // Product rows cover the period of their export, so include any that overlap.
@@ -164,6 +254,15 @@ export default async function ShopPage({
   for (const p of counted) {
     const name = p.product?.name ?? "Product";
     productTotals.set(name, (productTotals.get(name) ?? 0) + Number(p.revenue || 0));
+  }
+  const productDetail = new Map<string, { name: string; revenue: number; profit: number | null; units: number }>();
+  for (const p of counted as any[]) {
+    const name = p.product?.name ?? "Product";
+    const x = productDetail.get(name) ?? { name, revenue: 0, profit: null, units: 0 };
+    x.revenue += Number(p.revenue || 0);
+    x.units += Number(p.units || 0);
+    if (p.profit != null) x.profit = (x.profit ?? 0) + Number(p.profit || 0);
+    productDetail.set(name, x);
   }
   const productRows = [...productTotals.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -237,55 +336,36 @@ export default async function ShopPage({
           </div>
         )}
 
-        <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4">
-          <div className="card">
-            <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">
-              Revenue
-            </div>
-            <div className="num text-[27px] font-semibold mt-2">{fmtTHB(revenue)}</div>
-            {revDelta !== null && (
-              <div
-                className="mt-2 text-[12.5px] font-semibold"
-                style={{ color: revDelta >= 0 ? "var(--good)" : "var(--critical)" }}
-              >
-                {revDelta >= 0 ? "▲" : "▼"} {Math.abs(revDelta).toFixed(1)}% vs previous {span} days
-              </div>
-            )}
-          </div>
-
-          <div className="card">
-            <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">
-              {haveProfit ? "Gross profit" : "Revenue less cost"}
-            </div>
-            <div className="num text-[27px] font-semibold mt-2">
-              {fmtTHB(haveProfit ? grossProfit : revenue - cost)}
-            </div>
-            <div className="mt-2 text-[12.5px] font-semibold" style={{ color: "var(--good)" }}>
-              {margin}% margin
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">
-              Expenses
-            </div>
-            <div className="num text-[27px] font-semibold mt-2">{fmtTHB(expenseTotal)}</div>
-            <div className="mt-2 text-[12.5px] text-inkMuted">from your expense sheets</div>
-          </div>
-
-          <div className="card">
-            <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">
-              After expenses
-            </div>
-            <div className="num text-[27px] font-semibold mt-2">{fmtTHB(netAfterExpenses)}</div>
-            <div
-              className="mt-2 text-[12.5px] font-semibold"
-              style={{ color: netAfterExpenses >= 0 ? "var(--good)" : "var(--critical)" }}
-            >
-              {netAfterExpenses >= 0 ? "in profit" : "at a loss"}
-            </div>
-          </div>
-        </div>
+        <ShopKpiCards
+          d={{
+            span,
+            revenue,
+            prevRevenue,
+            revDelta,
+            haveProfit,
+            grossProfit,
+            cost,
+            expenseTotal,
+            net: netAfterExpenses,
+            grossSales,
+            discount,
+            payments: [
+              { label: "Cash", value: payTotals.cash },
+              { label: "Card", value: payTotals.card },
+              { label: "PromptPay", value: payTotals.promptpay },
+              { label: "Delivery", value: payTotals.delivery },
+            ].filter((p) => p.value > 0),
+            branches: [...perBranch.values()],
+            days: [...perDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
+            products: [...productDetail.values()],
+            productNote:
+              productPeriods.length > 0
+                ? `Covers the imported period${productPeriods.length > 1 ? "s" : ""} ${productPeriods.join(", ")}, not exactly the dates above. ${duplicateNote ?? ""}`.trim()
+                : null,
+            expenseCats: expenseRows.map(({ label, value }) => ({ label, value })),
+            expenseItems,
+          }}
+        />
 
         <div className="grid gap-3.5 mt-3.5 items-start grid-cols-1 lg:grid-cols-[2fr_1fr]">
           <div className="card">
