@@ -1,13 +1,14 @@
 import { createClient } from "@/lib/supabase/server";
 import { Topbar } from "@/components/Topbar";
-import { KpiCard } from "@/components/KpiCard";
+import { ShopKpiCards } from "@/components/ShopKpiCards";
+import { loadShopKpi } from "@/lib/shop-kpi";
 import { Icon } from "@/components/Icons";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { PulseBar } from "@/components/PulseBar";
 import { EnableNotifications } from "@/components/EnableNotifications";
 import { AnnouncementForm } from "@/components/AnnouncementForm";
-import { resolveRange, daysBetween } from "@/lib/range";
-import { fmtTHB, addDays, type Branch, type Employee, type ActivityLogEntry, type Alert } from "@/lib/types";
+import { resolveRange } from "@/lib/range";
+import { fmtTHB, type Branch, type Employee, type ActivityLogEntry, type Alert } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -28,18 +29,13 @@ export default async function OverviewPage({
   const range = resolveRange(sp.period, sp.from, sp.to);
   const supabase = await createClient();
 
-  const span = daysBetween(range.from, range.to);
-  const prevTo = addDays(range.from, -1);
-  const prevFrom = addDays(prevTo, -(span - 1));
-
   const [
     { data: branches },
     { data: employeesAll },
     { data: activity },
     { data: alerts },
-    { data: sales },
-    { data: expenses },
     { data: openEntries },
+    { kpi },
   ] = await Promise.all([
     supabase.from("branches").select("*").returns<Branch[]>(),
     supabase.from("employees").select("*").returns<Employee[]>(),
@@ -50,18 +46,8 @@ export default async function OverviewPage({
       .limit(10)
       .returns<ActivityLogEntry[]>(),
     supabase.from("alerts").select("*").eq("resolved", false).returns<Alert[]>(),
-    supabase
-      .from("sales_daily")
-      .select("*")
-      .gte("sale_date", prevFrom)
-      .lte("sale_date", range.to)
-      .order("sale_date", { ascending: true }),
-    supabase
-      .from("expenses")
-      .select("*")
-      .gte("expense_date", range.from)
-      .lte("expense_date", range.to),
     supabase.from("time_entries").select("employee_id, branch_id").is("clock_out", null),
+    loadShopKpi(supabase, branch, range),
   ]);
 
   const branchById = Object.fromEntries((branches ?? []).map((b) => [b.id, b]));
@@ -74,46 +60,10 @@ export default async function OverviewPage({
   const onShiftIds = new Set((openEntries ?? []).map((e: any) => e.employee_id));
   const onShift = employees.filter((e) => onShiftIds.has(e.id)).length;
 
-  // ------------------------------------------------------- range totals
-  let revenue = 0;
-  let cost = 0;
-  let grossProfit = 0;
-  let haveProfit = false;
-  let prevRevenue = 0;
-  const perBranch = new Map<string, number>();
-
-  for (const row of sales ?? []) {
-    const slug = branchById[row.branch_id]?.slug;
-    if (!slug) continue;
-    const inWindow = row.sale_date >= range.from && row.sale_date <= range.to;
-
-    if (inWindow) {
-      perBranch.set(row.branch_id, (perBranch.get(row.branch_id) ?? 0) + (Number(row.revenue) || 0));
-    }
-
-    if (!inBranch(row.branch_id)) continue;
-
-    if (inWindow) {
-      revenue += Number(row.revenue) || 0;
-      cost += Number(row.cost) || 0;
-      if (row.profit != null) {
-        grossProfit += Number(row.profit) || 0;
-        haveProfit = true;
-      }
-    } else if (row.sale_date >= prevFrom && row.sale_date <= prevTo) {
-      prevRevenue += Number(row.revenue) || 0;
-    }
-  }
-
-  const revDelta = prevRevenue ? ((revenue - prevRevenue) / prevRevenue) * 100 : null;
-
-  const expenseTotal = (expenses ?? [])
-    .filter((e: any) => e.expense_date && inBranch(e.branch_id))
-    .reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0);
-
-  const profit = haveProfit ? grossProfit : revenue - cost;
-  const net = profit - expenseTotal;
-  const margin = revenue ? ((profit / revenue) * 100).toFixed(1) : "0.0";
+  const revenue = kpi.revenue;
+  const perBranch = new Map(
+    (branches ?? []).map((b) => [b.id, kpi.branches.find((x) => x.slug === b.slug)?.revenue ?? 0])
+  );
 
   const feedItems = (activity ?? []).filter(
     (a) => branch === "all" || branchById[a.branch_id]?.slug === branch
@@ -142,37 +92,13 @@ export default async function OverviewPage({
         <AnnouncementForm branches={(branches ?? []).map((b) => ({ slug: b.slug, name: b.name }))} />
         <DateRangePicker preset={range.preset} from={range.from} to={range.to} />
 
-        <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4">
-          <KpiCard
-            label="Revenue"
-            value={fmtTHB(revenue)}
-            delta={
-              revDelta !== null
-                ? {
-                    dir: revDelta >= 0 ? "up" : "down",
-                    text: `${Math.abs(revDelta).toFixed(1)}% vs previous ${span} days`,
-                  }
-                : undefined
-            }
-          />
-          <KpiCard
-            label={haveProfit ? "Gross profit" : "Revenue less cost"}
-            value={fmtTHB(profit)}
-            delta={{ dir: "up", text: `${margin}% margin` }}
-          />
-          <KpiCard
-            label="After expenses"
-            value={fmtTHB(net)}
-            delta={{
-              dir: net >= 0 ? "up" : "down",
-              text: net >= 0 ? "in profit" : "at a loss",
-            }}
-          />
-          <KpiCard label="Staff on shift" value={`${onShift} / ${employees.length}`} />
-        </div>
+        <ShopKpiCards d={kpi} />
 
-        <div className="text-[13px] uppercase tracking-wide text-inkMuted font-bold mt-7 mb-3">
-          Branches
+        <div className="flex items-baseline justify-between gap-2 mt-7 mb-3">
+          <span className="text-[13px] uppercase tracking-wide text-inkMuted font-bold">Branches</span>
+          <span className="text-[12.5px] text-inkMuted">
+            Staff on shift now: <b className="text-ink">{onShift} / {employees.length}</b>
+          </span>
         </div>
         <div className="grid gap-3.5 grid-cols-1 sm:grid-cols-2">
           {(branches ?? [])
