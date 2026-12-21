@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * 23:00 Bangkok: remind closing staff about end-of-day sales, and clear out
+ * 23:45 Bangkok: remind closing staff about end-of-day sales, and clear out
  * old live-sales snapshots. Each job runs even if the other fails.
  */
 export async function GET(req: NextRequest) {

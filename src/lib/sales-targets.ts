@@ -145,3 +145,98 @@ export async function loadScoreboard(
     };
   });
 }
+
+export type TargetSuggestion = {
+  /** Where the month lands if sales carry on at the last 4 weeks' pace. */
+  pace: number;
+  /** A realistic goal: a little above pace, or winning back part of a recent drop. */
+  recommended: number;
+  /** A push: +12% on pace, or back to the 8-week level if sales have dropped. */
+  stretch: number;
+  /** Average sales per day over the last 4 weeks. */
+  recentPerDay: number;
+  /** Last 4 weeks vs. the 4 weeks before (0.1 = up 10%). */
+  trend: number;
+  why: string;
+};
+
+const round1k = (v: number) => Math.round(v / 1000) * 1000;
+const baht = (v: number) => `฿${Math.round(v).toLocaleString("en-US")}`;
+
+/**
+ * Suggested targets for this month and next, from the last 8 weeks of sales.
+ * The weekday pattern comes from all 8 weeks; the level from the last 4, so a
+ * recent slowdown or pick-up counts. Days already sold this month are taken
+ * as they are. Needs at least 2 weeks of sales.
+ */
+export function suggestTarget(month: string, history: { sale_date: string; revenue: number }[], today: string): TargetSuggestion | null {
+  const upTo = addDays(today, -1);
+  const from = addDays(upTo, -55);
+  const hist = history.filter((r) => r.sale_date >= from && r.sale_date <= upTo && n(r.revenue) > 0);
+  if (hist.length < 14) return null;
+
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+  const cut = addDays(upTo, -27);
+  const recent = mean(hist.filter((r) => r.sale_date >= cut).map((r) => n(r.revenue)));
+  const older = mean(hist.filter((r) => r.sale_date < cut).map((r) => n(r.revenue)));
+  const overall = mean(hist.map((r) => n(r.revenue)));
+  if (!recent || !overall) return null;
+  const trend = older ? recent / older - 1 : 0;
+
+  const sums = Array(7).fill(0);
+  const counts = Array(7).fill(0);
+  for (const r of hist) {
+    sums[weekday(r.sale_date)] += n(r.revenue);
+    counts[weekday(r.sale_date)]++;
+  }
+  // Each weekday's usual share, scaled to the recent level.
+  const expected = (d: string) => {
+    const w = weekday(d);
+    return ((counts[w] ? sums[w] / counts[w] : overall) / overall) * recent;
+  };
+
+  const sold = new Map(history.map((r) => [r.sale_date, n(r.revenue)]));
+  let actual = 0;
+  let rest = 0;
+  for (const d of daysOf(month, monthEnd(month))) {
+    if (d <= upTo) actual += sold.get(d) ?? 0;
+    else rest += expected(d);
+  }
+  const dropping = trend < -0.05;
+  const lift = dropping ? Math.min(-trend / 2, 0.15) : 0.05;
+  const pace = actual + rest;
+  const recommended = actual + rest * (1 + lift);
+  const stretch = actual + Math.max(rest * 1.12, dropping && older ? (rest * older) / recent : 0);
+
+  const pct = Math.round(Math.abs(trend) * 100);
+  const move = pct < 3 ? "steady on" : trend > 0 ? `up ${pct}% on` : `down ${pct}% on`;
+  const why =
+    `Last 4 weeks ${baht(recent)}/day, ${move} the 4 weeks before. ` +
+    (actual > 0 ? `${baht(actual)} sold so far; at this pace the month ends near ${baht(round1k(pace))}. ` : `At this pace the month makes about ${baht(round1k(pace))}. `) +
+    (dropping ? `Suggested wins back about half the drop; stretch is the level from 8 weeks ago.` : `Suggested is 5% above pace; stretch is 12% above.`);
+
+  return { pace: round1k(pace), recommended: round1k(recommended), stretch: round1k(stretch), recentPerDay: Math.round(recent), trend, why };
+}
+
+/** Suggestions for each shop for `months`, keyed `${branchId}|${month}`. */
+export async function loadTargetSuggestions(admin: SupabaseClient, orgId: string, shopIds: string[], months: string[], today: string) {
+  const out = new Map<string, TargetSuggestion>();
+  if (shopIds.length === 0) return out;
+  const { data } = await admin
+    .from("sales_daily")
+    .select("branch_id, sale_date, revenue")
+    .eq("org_id", orgId)
+    .in("branch_id", shopIds)
+    .gte("sale_date", addDays(today, -70))
+    .lte("sale_date", addDays(today, -1))
+    .limit(2000);
+  const rows = (data ?? []) as { branch_id: string; sale_date: string; revenue: number }[];
+  for (const id of shopIds) {
+    const mine = rows.filter((r) => r.branch_id === id);
+    for (const m of months) {
+      const s = suggestTarget(m, mine, today);
+      if (s) out.set(`${id}|${m}`, s);
+    }
+  }
+  return out;
+}

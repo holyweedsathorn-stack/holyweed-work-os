@@ -3,8 +3,11 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveSalesTarget } from "@/app/(app)/shop/target-actions";
+import type { TargetSuggestion } from "@/lib/sales-targets";
 
-type Row = { branchId: string; name: string; month: string; amount: number | null };
+type Row = { branchId: string; name: string; month: string; amount: number | null; suggestion?: TargetSuggestion | null };
+
+const baht = (v: number) => `฿${v.toLocaleString("en-US")}`;
 
 const monthLabel = (m: string) =>
   new Date(`${m}T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -37,8 +40,11 @@ export function TargetEditor({ rows }: { rows: Row[] }) {
             .filter((r) => r.month === m)
             .map((r) => {
               const key = `${r.branchId}|${r.month}`;
+              const sg = r.suggestion;
+              const use = (v: number) => setValues((x) => ({ ...x, [key]: String(v) }));
               return (
-                <div key={key} className="flex items-center gap-2 mb-2">
+                <div key={key} className="mb-3">
+                <div className="flex items-center gap-2">
                   <span className="text-[13px] w-36 shrink-0 truncate">{r.name}</span>
                   <input
                     inputMode="numeric"
@@ -58,6 +64,30 @@ export function TargetEditor({ rows }: { rows: Row[] }) {
                       {msg.text}
                     </span>
                   )}
+                </div>
+                {sg && (
+                  <div className="mt-1.5 rounded-[9px] px-2.5 py-2 text-[12px]" style={{ background: "var(--surface-2)" }}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-inkMuted">Suggested</span>
+                      {[
+                        { label: "Pace", v: sg.pace },
+                        { label: "Recommended", v: sg.recommended, main: true },
+                        { label: "Stretch", v: sg.stretch },
+                      ].map((o) => (
+                        <button key={o.label} type="button" onClick={() => use(o.v)}
+                          className="rounded-full px-2.5 py-1 num"
+                          style={{
+                            border: `1px solid ${o.main ? "var(--accent)" : "var(--line-strong)"}`,
+                            color: o.main ? "var(--accent)" : "inherit",
+                            fontWeight: o.main ? 600 : 400,
+                          }}>
+                          {o.label} {baht(o.v)}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-inkMuted mt-1.5 mb-0 leading-snug">{sg.why}</p>
+                  </div>
+                )}
                 </div>
               );
             })}
