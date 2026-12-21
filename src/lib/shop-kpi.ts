@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { daysBetween, CATEGORY_LABEL, type ResolvedRange } from "@/lib/range";
 import { addDays, bangkokToday, type Branch } from "@/lib/types";
+import { fetchAll } from "@/lib/fetch-all";
 import { pickNonOverlappingWindows, skippedNote, type Window } from "@/lib/windows";
 import type { KpiBranch, KpiData, KpiDay, KpiExpenseItem } from "@/components/ShopKpiCards";
 
@@ -24,24 +25,46 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
   ] =
     await Promise.all([
       supabase.from("branches").select("*").returns<Branch[]>(),
-      supabase
-        .from("sales_daily")
-        .select("*")
-        .gte("sale_date", prevFrom)
-        .lte("sale_date", range.to)
-        .order("sale_date", { ascending: true }),
-      supabase
-        .from("expenses")
-        .select("*")
-        .gte("expense_date", prevFrom)
-        .lte("expense_date", range.to),
-      supabase.from("product_sales").select("*, product:products(name, category)"),
+      // Paged: a long range is more than Supabase's 1,000 rows per request.
+      fetchAll<any>((from, to) =>
+        supabase
+          .from("sales_daily")
+          .select("*")
+          .gte("sale_date", prevFrom)
+          .lte("sale_date", range.to)
+          .order("sale_date", { ascending: true })
+          .order("id")
+          .range(from, to)
+      ),
+      fetchAll<any>((from, to) =>
+        supabase
+          .from("expenses")
+          .select("*")
+          .gte("expense_date", prevFrom)
+          .lte("expense_date", range.to)
+          .order("id")
+          .range(from, to)
+      ),
+      // Only product exports that overlap the range (they used to all be loaded).
+      fetchAll<any>((from, to) =>
+        supabase
+          .from("product_sales")
+          .select("*, product:products(name, category)")
+          .lte("period_start", range.to)
+          .or(`period_end.gte.${range.from},and(period_end.is.null,period_start.gte.${range.from})`)
+          .order("id")
+          .range(from, to)
+      ),
       // The individual expenses behind the daily totals, for the Expenses details.
-      supabase
-        .from("expense_entries")
-        .select("branch_id, expense_date, category, amount, description, logged_by_name")
-        .gte("expense_date", range.from)
-        .lte("expense_date", range.to),
+      fetchAll<any>((from, to) =>
+        supabase
+          .from("expense_entries")
+          .select("id, branch_id, expense_date, category, amount, description, logged_by_name")
+          .gte("expense_date", range.from)
+          .lte("expense_date", range.to)
+          .order("id")
+          .range(from, to)
+      ),
     ]);
 
   const branchById = Object.fromEntries((branches ?? []).map((b) => [b.id, b]));

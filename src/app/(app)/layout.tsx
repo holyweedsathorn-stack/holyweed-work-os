@@ -1,21 +1,13 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getAuthContext } from "@/lib/auth-context";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatWidget } from "@/components/ChatWidget";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-
-  const { data: appUser } = await supabase
-    .from("app_users")
-    .select("full_name, role, employee_id")
-    .eq("id", user.id)
-    .single();
+  const { userId, email, me: appUser } = await getAuthContext();
+  if (!userId) redirect("/login");
+  const user = { email };
 
   // Staff have no business in the employer views — send them to their clock screen.
   if (appUser?.role === "staff") redirect("/clock");
