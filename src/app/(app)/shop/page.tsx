@@ -4,7 +4,7 @@ import { LineChart } from "@/components/LineChart";
 import { BarList } from "@/components/BarList";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { resolveRange, daysBetween, CATEGORY_LABEL } from "@/lib/range";
-import { fmtTHB, addDays, type Branch } from "@/lib/types";
+import { fmtTHB, addDays, bangkokToday, type Branch } from "@/lib/types";
 import { pickNonOverlappingWindows, skippedNote, type Window } from "@/lib/windows";
 import { LiveSalesStrip } from "@/components/LiveSalesStrip";
 import { ShopKpiCards, type KpiBranch, type KpiDay, type KpiExpenseItem } from "@/components/ShopKpiCards";
@@ -46,7 +46,7 @@ export default async function ShopPage({
       supabase
         .from("expenses")
         .select("*")
-        .gte("expense_date", range.from)
+        .gte("expense_date", prevFrom)
         .lte("expense_date", range.to),
       supabase.from("product_sales").select("*, product:products(name, category)"),
       // Most recent Silom snapshot per branch -- pared down to "one per
@@ -103,6 +103,8 @@ export default async function ShopPage({
   const payTotals = { cash: 0, card: 0, promptpay: 0, delivery: 0 };
   let grossSales: number | null = null;
   let discount: number | null = null;
+  let prevCost = 0;
+  let prevProfit: number | null = null;
 
   for (const row of sales ?? []) {
     const slug = branchById[row.branch_id]?.slug;
@@ -148,6 +150,8 @@ export default async function ShopPage({
       if (row.discount != null) discount = (discount ?? 0) + (Number(row.discount) || 0);
     } else if (row.sale_date >= prevFrom && row.sale_date <= prevTo) {
       prevRevenue += Number(row.revenue) || 0;
+      prevCost += Number(row.cost) || 0;
+      if (row.profit != null) prevProfit = (prevProfit ?? 0) + (Number(row.profit) || 0);
       const b = perBranch.get(row.branch_id);
       if (b) b.prevRevenue += Number(row.revenue) || 0;
     }
@@ -156,9 +160,13 @@ export default async function ShopPage({
   const revDelta = prevRevenue ? ((revenue - prevRevenue) / prevRevenue) * 100 : null;
 
   // ------------------------------------------------------------- expenses
-  const scopedExpenses = (expenses ?? []).filter(
+  const allScopedExpenses = (expenses ?? []).filter(
     (e: any) => e.expense_date && inBranch(e.branch_id)
   );
+  const scopedExpenses = allScopedExpenses.filter((e: any) => e.expense_date >= range.from);
+  const prevExpenseTotal = allScopedExpenses
+    .filter((e: any) => e.expense_date < range.from)
+    .reduce((t: number, e: any) => t + (Number(e.amount) || 0), 0);
   const expenseTotals = new Map<string, number>();
   const dailyExpense = new Map<string, number>();
 
@@ -339,6 +347,11 @@ export default async function ShopPage({
         <ShopKpiCards
           d={{
             span,
+            from: range.from,
+            to: range.to,
+            today: bangkokToday(),
+            prevExpenseTotal,
+            prevGross: prevProfit ?? prevRevenue - prevCost,
             revenue,
             prevRevenue,
             revDelta,
