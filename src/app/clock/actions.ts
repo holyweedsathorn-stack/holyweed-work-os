@@ -108,6 +108,27 @@ async function nearestShopIfBoth(
   return best?.id ?? null;
 }
 
+/** Another of the org's shops whose geofence the phone is inside, if any. */
+async function shopAt(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  exceptId: string,
+  fix: Fix
+): Promise<{ id: string; distance: number } | null> {
+  const { data } = await supabase
+    .from("branches")
+    .select("id, name, lat, lng, geofence_m")
+    .eq("org_id", orgId)
+    .neq("id", exceptId);
+  let best: { id: string; distance: number } | null = null;
+  for (const b of (data ?? []) as (BranchGeo & { id: string })[]) {
+    if (b.lat == null || b.lng == null) continue;
+    const v = checkFix(b, fix);
+    if (v.ok && v.distance != null && (!best || v.distance < best.distance)) best = { id: b.id, distance: v.distance };
+  }
+  return best;
+}
+
 /**
  * Clock the signed-in staff member in, at the shop.
  *
@@ -125,10 +146,23 @@ export async function clockIn(fix: Fix | null = null) {
 
   const supabase = await createClient();
   // Where they are DUE, which is not necessarily their home branch.
-  const branchId = await workingBranch(supabase, guard.employeeId, guard.branchId, fix);
+  let branchId = await workingBranch(supabase, guard.employeeId, guard.branchId, fix);
   const geo = await branchGeo(supabase, branchId);
 
-  const verdict: GeoVerdict = geo ? checkFix(geo, fix) : { ok: true, distance: null };
+  let verdict: GeoVerdict = geo ? checkFix(geo, fix) : { ok: true, distance: null };
+
+  // Standing in the OTHER shop (covering, a swap not on the roster yet, or
+  // a home shop that isn't where they work today): the phone is inside a
+  // shop, so let them in there and record the shift at that shop. Most
+  // refused clock-ins were exactly this -- "1.9km from Sathorn", the distance
+  // between the two shops, with a GPS fix good to a few metres.
+  if (!verdict.ok && verdict.reason === "too_far" && fix) {
+    const other = await shopAt(supabase, guard.orgId, branchId, fix);
+    if (other) {
+      branchId = other.id;
+      verdict = { ok: true, distance: other.distance };
+    }
+  }
 
   if (!verdict.ok) {
     // A blocked clock-in is a refusal like any other — it belongs in the log,
