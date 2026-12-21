@@ -27,6 +27,8 @@ import { getStockCountForm } from "@/app/clock/stock-actions";
 import { listRecentExpenses } from "@/app/clock/expense-actions";
 import { ShopSalesForm } from "@/components/ShopSalesForm";
 import { getMyShopSales } from "@/app/clock/shop-sales-actions";
+import { getMyShopScore } from "@/app/clock/target-actions";
+import { TargetScoreboard } from "@/components/TargetScoreboard";
 import { activeShift, type ShiftCode, type ShiftType } from "@/lib/shifts";
 import { signOut } from "@/app/login/actions";
 import {
@@ -76,6 +78,7 @@ export default async function ClockPage({
     expenses,
     stockForm,
     shopSales,
+    shopScore,
     { data: employee },
     { data: entries },
     { data: tasksRaw },
@@ -88,6 +91,7 @@ export default async function ClockPage({
     tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
     tab === "stock" ? getStockCountForm() : Promise.resolve(null),
     tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
+    tab === "shift" && !me.is_maintenance ? getMyShopScore() : Promise.resolve(null),
     supabase
       .from("employees")
       .select("id, full_name, role_title, branch_id, branch:branches(name, slug)")
@@ -232,6 +236,8 @@ export default async function ClockPage({
               <ClockButton isOpen={!!open} clockInAt={open?.clock_in ?? null} />
               {open && <p className="text-[12px] text-inkMuted">Started at {fmtTimeBKK(open.clock_in)}</p>}
             </div>
+
+            {shopScore && <TargetScoreboard score={shopScore} compact />}
 
             <InstallPrompt />
             <EnableNotifications />
