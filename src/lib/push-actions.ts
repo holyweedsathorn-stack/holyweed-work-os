@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { getAuthContext } from "@/lib/auth-context";
 
 export type PushResult = { ok: true } | { ok: false; error: string };
 
@@ -20,9 +21,8 @@ type SubscriptionInput = {
  */
 export async function savePushSubscription(sub: SubscriptionInput): Promise<PushResult> {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { userId } = await getAuthContext();
+  const user = userId ? { id: userId } : null;
   if (!user) return { ok: false, error: "You are not signed in." };
 
   if (!sub?.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
@@ -47,9 +47,8 @@ export async function savePushSubscription(sub: SubscriptionInput): Promise<Push
 /** Drop a subscription — called when the browser tells us it's gone stale. */
 export async function removePushSubscription(endpoint: string): Promise<PushResult> {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { userId } = await getAuthContext();
+  const user = userId ? { id: userId } : null;
   if (!user) return { ok: false, error: "You are not signed in." };
 
   const { error } = await supabase
