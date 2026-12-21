@@ -13,6 +13,9 @@ export type ShopSalesEntry = {
   saleDate: string;
   total: number;
   cashDiff: number;
+  /** Null for days logged before the money bag was asked for. */
+  cashInBag: number | null;
+  coins: number | null;
   recordedByName: string;
 };
 
@@ -25,8 +28,9 @@ function amount(formData: FormData, name: string): number | null {
 
 /**
  * A shop's end-of-day sales, entered by whoever is on shift: the cash, card,
- * PromptPay and delivery totals from Silom's end-of-day report, the cash
- * actually counted in the drawer (float taken out), and a photo of the
+ * PromptPay (transfer) and delivery totals from Silom's end-of-day report,
+ * the cash actually counted in the drawer (float taken out), how much of it
+ * went into the money bag (notes; the coins stay in the drawer), and a photo of the
  * report. Stored in shop_sales_log, one row per branch per day;
  * re-submitting replaces it (and its photo).
  *
@@ -62,6 +66,11 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   const countedRaw = String(formData.get("cash_counted") ?? "").trim();
   const cashCounted = countedRaw ? amount(formData, "cash_counted") : null;
   if (cashCounted === null) return { ok: false, error: "Count the cash in the drawer and enter it (without the float)." };
+
+  const bagRaw = String(formData.get("cash_in_bag") ?? "").trim();
+  const cashInBag = bagRaw ? amount(formData, "cash_in_bag") : null;
+  if (cashInBag === null) return { ok: false, error: "Enter the cash you put in the money bag (notes only, no coins)." };
+  if (cashInBag > cashCounted) return { ok: false, error: "The money bag can't hold more than the cash you counted." };
 
   const photo = formData.get("report_photo");
   if (!(photo instanceof File) || photo.size === 0) return { ok: false, error: "Take or upload a photo of the Silom end-of-day report." };
@@ -112,6 +121,7 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
       promptpay,
       delivery,
       cash_counted: cashCounted,
+      cash_in_bag: cashInBag,
       report_photo_path: photoPath,
       cash_photo_path: cashPhotoPath,
       notes,
@@ -181,7 +191,7 @@ export async function getMyShopSales(): Promise<
     admin.from("branches").select("name").eq("id", branchId).maybeSingle(),
     admin
       .from("shop_sales_log")
-      .select("sale_date, cash, card, promptpay, delivery, cash_counted, recorded_by_name")
+      .select("sale_date, cash, card, promptpay, delivery, cash_counted, cash_in_bag, recorded_by_name")
       .eq("branch_id", branchId)
       .gte("sale_date", addDays(bangkokToday(), -SHOP_SALES_MAX_DAYS_BACK))
       .order("sale_date", { ascending: false }),
@@ -195,6 +205,8 @@ export async function getMyShopSales(): Promise<
       saleDate: r.sale_date as string,
       total: Number(r.cash) + Number(r.card) + Number(r.promptpay) + Number(r.delivery),
       cashDiff: Number(r.cash_counted) - Number(r.cash),
+      cashInBag: r.cash_in_bag == null ? null : Number(r.cash_in_bag),
+      coins: r.cash_in_bag == null ? null : Number(r.cash_counted) - Number(r.cash_in_bag),
       recordedByName: r.recorded_by_name as string,
     })),
   };

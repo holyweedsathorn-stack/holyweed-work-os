@@ -9,7 +9,7 @@ const DAYS = 35;
 const METHODS = [
   { key: "cash", label: "Cash" },
   { key: "card", label: "Card" },
-  { key: "promptpay", label: "PromptPay" },
+  { key: "promptpay", label: "Transfer" },
   { key: "delivery", label: "Delivery" },
 ] as const;
 type Method = (typeof METHODS)[number]["key"];
@@ -19,6 +19,7 @@ type StaffRow = Amounts & {
   branch_id: string;
   sale_date: string;
   cash_counted: number;
+  cash_in_bag: number | null;
   report_photo_path: string;
   cash_photo_path: string | null;
   notes: string | null;
@@ -62,7 +63,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
   const [{ data: staffRaw, error }, { data: silomRaw }] = await Promise.all([
     supabase
       .from("shop_sales_log")
-      .select("branch_id, sale_date, cash, card, promptpay, delivery, cash_counted, report_photo_path, cash_photo_path, notes, recorded_by_name")
+      .select("branch_id, sale_date, cash, card, promptpay, delivery, cash_counted, cash_in_bag, report_photo_path, cash_photo_path, notes, recorded_by_name")
       .in("branch_id", branchIds)
       .gte("sale_date", from)
       .order("sale_date", { ascending: false })
@@ -183,11 +184,28 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
         <td className="py-2 pr-2">{branchName.get(branchId) ?? "—"}</td>
         <td className="py-2 pr-2 text-right whitespace-nowrap">
           {s ? baht(total(s)) : <span className="text-inkMuted">—</span>}
+          {s && (
+            <div className="text-[11px] text-inkMuted">
+              {METHODS.filter((m) => Number(s[m.key]) > 0)
+                .map((m) => `${m.label} ${baht(Number(s[m.key]))}`)
+                .join(" · ")}
+            </div>
+          )}
           {s && <div className="text-[11px] text-inkMuted">{s.recorded_by_name}</div>}
         </td>
         <td className="py-2 pr-2 text-right whitespace-nowrap">{p ? baht(p.source === "silom_live" ? Number(p.revenue ?? 0) : total(p)) : <span className="text-inkMuted">—</span>}</td>
         <td className="py-2 pr-2 text-right">{status}</td>
         <td className="py-2 pr-2 text-right">{cashCheck}</td>
+        <td className="py-2 pr-2 text-right whitespace-nowrap">
+          {s && s.cash_in_bag != null ? (
+            <>
+              {baht(Number(s.cash_in_bag))}
+              <div className="text-[11px] text-inkMuted">coins {baht(Number(s.cash_counted) - Number(s.cash_in_bag))}</div>
+            </>
+          ) : (
+            <span className="text-inkMuted">—</span>
+          )}
+        </td>
         <td className="py-2 text-right whitespace-nowrap">
           {photo ? (
             <a href={photo} target="_blank" rel="noreferrer" className="font-semibold" style={{ color: "var(--accent)" }}>
@@ -218,7 +236,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
       <p className="text-[12.5px] text-inkMuted mb-3">
         Staff log the Silom totals, the cash counted in the drawer and a photo of the report and of the counted cash at closing. Silom counts as
         the official figure once imported; until then the staff figures are used. Cash count compares the drawer with
-        Silom&apos;s cash. Differences up to {baht(SHOP_SALES_TOLERANCE)} are ignored.
+        Silom&apos;s cash. Money bag is the cash bagged at closing (notes); coins stay in the drawer. Differences up to {baht(SHOP_SALES_TOLERANCE)} are ignored.
       </p>
       {rows.length === 0 ? (
         <p className="text-[13px] text-inkMuted m-0">No staff sales logged yet. They appear here once staff save one from the clock screen.</p>
@@ -233,6 +251,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
                 <th className="pb-1.5 pr-2 font-semibold text-right">Silom</th>
                 <th className="pb-1.5 pr-2 font-semibold text-right">Status</th>
                 <th className="pb-1.5 pr-2 font-semibold text-right">Cash count</th>
+                <th className="pb-1.5 pr-2 font-semibold text-right">Money bag</th>
                 <th className="pb-1.5 font-semibold text-right">Photos</th>
               </tr>
             </thead>
