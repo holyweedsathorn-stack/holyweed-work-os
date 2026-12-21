@@ -30,6 +30,8 @@ export type PmsBooking = {
   notes: string;
   checkedInAt?: string | null;
   checkedOutAt?: string | null;
+  /** Which hostel ("sathorn", "s22"). Newer PMS versions only. */
+  prop?: string;
 };
 
 /** A booking as the sync endpoint returns it: also says which Work OS stay it came from, if any. */
@@ -100,8 +102,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<PmsResult<T>> 
 }
 
 /** Today's arrivals (incl. late ones) and in-house guests, as the PMS sees them. */
-export function pmsFrontDesk(): Promise<PmsResult<PmsFrontDesk>> {
-  return call<PmsFrontDesk>("/api/workos/front-desk");
+export function pmsFrontDesk(prop = "sathorn"): Promise<PmsResult<PmsFrontDesk>> {
+  return call<PmsFrontDesk>(`/api/workos/front-desk?prop=${encodeURIComponent(prop)}`);
 }
 
 /**
@@ -121,10 +123,11 @@ export function pmsSetStatus(input: {
 /**
  * What the hostel log needs to match the PMS: every guest checked in now,
  * guests checked out in the last few days, and the current state of each
- * booking in `ids` (the ones already on the log), whatever their status.
+ * booking in `ids` (the ones already on the log), whatever their status --
+ * for every hostel in `props`.
  */
-export function pmsSync(ids: string[]): Promise<PmsResult<{ date: string; bookings: PmsSyncBooking[] }>> {
-  return call("/api/workos/sync", { method: "POST", body: JSON.stringify({ ids }) });
+export function pmsSync(ids: string[], props: string[]): Promise<PmsResult<{ date: string; bookings: PmsSyncBooking[] }>> {
+  return call("/api/workos/sync", { method: "POST", body: JSON.stringify({ ids, props }) });
 }
 
 /**
@@ -165,10 +168,12 @@ export function pmsBookingStatuses(ids: string[]): Promise<PmsResult<{ statuses:
  * already has for them (same OTA number, or same name arriving now), or
  * creates one, already checked in. Keyed by the Work OS stay id, so
  * sending the same stay again never creates a second booking. Refuses
- * with "room_taken" when that room/bed is booked in the PMS.
+ * with "room_taken" when that room/bed is booked in the PMS. `prop` is the
+ * hostel the guest is in ("sathorn", "s22"): room numbers repeat between them.
  */
 export function pmsWalkIn(input: {
   stayId: string;
+  prop: string;
   guestName: string | null;
   roomNumber: string;
   bedNumber: string | null;
