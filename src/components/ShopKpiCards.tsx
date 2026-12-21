@@ -60,6 +60,8 @@ export type KpiData = {
   productNote: string | null;
   expenseCats: { label: string; value: number }[];
   expenseItems: KpiExpenseItem[];
+  /** Hostel rooms from the PMS, included in the totals above (null when not in scope). */
+  hostel?: { revenue: number; comm: number; net: number; nights: number; error: string | null } | null;
 };
 
 type Key = "revenue" | "profit" | "expenses" | "net";
@@ -199,6 +201,14 @@ export function ShopKpiCards({ d }: { d: KpiData }) {
           );
         })}
       </div>
+
+      {d.hostel && (
+        <p className="text-[12px] mt-2 mb-0" style={{ color: d.hostel.error ? "var(--warning)" : "var(--ink-muted)" }}>
+          {d.hostel.error
+            ? `Hostel rooms not included: ${d.hostel.error}`
+            : `Includes Holy Hostel rooms from the PMS: ${fmtTHB(d.hostel.revenue)} sales (${d.hostel.nights} bed-nights) − ${fmtTHB(d.hostel.comm)} OTA commission = ${fmtTHB(d.hostel.net)} gross profit.`}
+        </p>
+      )}
 
       {open && (
         <div className="card mt-3.5">

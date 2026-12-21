@@ -4,6 +4,7 @@ import { addDays, bangkokToday, type Branch } from "@/lib/types";
 import { fetchAll } from "@/lib/fetch-all";
 import { pickNonOverlappingWindows, skippedNote, type Window } from "@/lib/windows";
 import type { KpiBranch, KpiData, KpiDay, KpiExpenseItem } from "@/components/ShopKpiCards";
+import { HOSTEL_BRANCH_SLUG, loadHostelRevenue } from "@/lib/hostel-revenue";
 
 /**
  * Sales, profit and expenses for a date range and shop ("all" or a branch
@@ -22,6 +23,7 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
     { data: expenses },
     { data: productSales },
     { data: expenseEntries },
+    hostelRev,
   ] =
     await Promise.all([
       supabase.from("branches").select("*").returns<Branch[]>(),
@@ -65,6 +67,9 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
           .order("id")
           .range(from, to)
       ),
+      // Hostel rooms (from the PMS) count towards sales and gross profit, with
+      // OTA commission as their cost. The hostel is at Sathorn.
+      branch === "all" || branch === HOSTEL_BRANCH_SLUG ? loadHostelRevenue(prevFrom, range.to) : Promise.resolve(null),
     ]);
 
   const branchById = Object.fromEntries((branches ?? []).map((b) => [b.id, b]));
@@ -152,6 +157,49 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
       if (row.profit != null) prevProfit = (prevProfit ?? 0) + (Number(row.profit) || 0);
       const b = perBranch.get(row.branch_id);
       if (b) b.prevRevenue += Number(row.revenue) || 0;
+    }
+  }
+
+  // ---------------------------------------------------------------- hostel
+  // Revenue = room nights + extras − discounts; cost = OTA commission & fees;
+  // gross profit = what's left. Shown as its own line next to the shops.
+  let hostel: KpiData["hostel"] = null;
+  if (hostelRev) {
+    if (!hostelRev.ok) {
+      hostel = { revenue: 0, comm: 0, net: 0, nights: 0, error: hostelRev.error };
+    } else {
+      const hb: KpiBranch = { slug: "hostel", name: "Holy Hostel (rooms)", revenue: 0, prevRevenue: 0, cost: 0, profit: 0, bills: 0, expenses: 0 };
+      hostel = { revenue: 0, comm: 0, net: 0, nights: 0, error: null };
+      for (const d of hostelRev.data.days) {
+        const gross = d.roomRev + d.extras - d.discounts;
+        if (d.date >= range.from && d.date <= range.to) {
+          revenue += gross;
+          cost += d.comm;
+          grossProfit += d.net;
+          hb.revenue += gross;
+          hb.cost += d.comm;
+          hb.profit = (hb.profit ?? 0) + d.net;
+          hostel.revenue += gross;
+          hostel.comm += d.comm;
+          hostel.net += d.net;
+          hostel.nights += d.sold;
+          dailyRevenue.set(d.date, (dailyRevenue.get(d.date) ?? 0) + gross);
+          if (!bySlugDate.has(d.date)) bySlugDate.set(d.date, {});
+          bySlugDate.get(d.date)!.hostel = gross;
+          const dd = day(d.date);
+          dd.byBranch.hostel = (dd.byBranch.hostel ?? 0) + gross;
+          dd.revenue += gross;
+          dd.cost += d.comm;
+          // Only where days carry a profit; otherwise revenue − cost already includes the hostel.
+          if (haveProfit || dd.profit !== null) dd.profit = (dd.profit ?? 0) + d.net;
+        } else if (d.date >= prevFrom && d.date <= prevTo) {
+          prevRevenue += gross;
+          prevCost += d.comm;
+          if (prevProfit !== null) prevProfit += d.net;
+          hb.prevRevenue += gross;
+        }
+      }
+      if (hb.revenue || hb.prevRevenue) perBranch.set("hostel", hb);
     }
   }
 
@@ -312,6 +360,7 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
         : null,
     expenseCats: expenseRows.map(({ label, value }) => ({ label, value })),
     expenseItems,
+    hostel,
   };
 
   return {

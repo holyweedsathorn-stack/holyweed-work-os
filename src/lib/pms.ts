@@ -183,3 +183,24 @@ export function pmsWalkIn(input: {
 }): Promise<PmsResult<{ created?: boolean; linked?: boolean; already?: boolean; booking: PmsBooking }>> {
   return call("/api/workos/walk-in", { method: "POST", body: JSON.stringify(input) });
 }
+
+export type PmsRevenueDay = { date: string; sold: number; roomRev: number; extras: number; discounts: number; comm: number; net: number };
+export type PmsRevenue = {
+  prop: string;
+  from: string;
+  to: string;
+  units: number;
+  units_by_type: Record<string, number>;
+  totals: { sold: number; avail: number; roomRev: number; extras: number; discounts: number; comm: number; net: number };
+  channels: Record<string, { label: string; stays: number; nights: number; rev: number; comm: number; actual: boolean }>;
+  days: PmsRevenueDay[];
+};
+
+/**
+ * Room revenue earned per night (nights stayed), by channel, with OTA
+ * commission taken off: the real fee where the booking has one, an OTA
+ * invoice for full months, else the PMS's commission % for that channel.
+ */
+export function pmsRevenue(from: string, to: string): Promise<PmsResult<PmsRevenue>> {
+  return call(`/api/workos/revenue?from=${from}&to=${to}&prop=sathorn`);
+}
