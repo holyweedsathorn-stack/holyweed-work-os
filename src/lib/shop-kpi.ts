@@ -4,7 +4,7 @@ import { addDays, bangkokToday, type Branch } from "@/lib/types";
 import { fetchAll } from "@/lib/fetch-all";
 import { pickNonOverlappingWindows, skippedNote, type Window } from "@/lib/windows";
 import type { KpiBranch, KpiData, KpiDay, KpiExpenseItem } from "@/components/ShopKpiCards";
-import { HOSTEL_BRANCH_SLUG, loadHostelRevenue } from "@/lib/hostel-revenue";
+import { hostelsFor, loadHostelRevenue } from "@/lib/hostel-revenue";
 
 /**
  * Sales, profit and expenses for a date range and shop ("all" or a branch
@@ -67,9 +67,9 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
           .order("id")
           .range(from, to)
       ),
-      // OTA commission on hostel rooms (from the PMS) comes off Sathorn's
-      // gross profit; the room money itself is already in Sathorn's Silom.
-      branch === "all" || branch === HOSTEL_BRANCH_SLUG ? loadHostelRevenue(prevFrom, range.to) : Promise.resolve(null),
+      // OTA commission on hostel rooms (from the PMS) comes off the gross
+      // profit of the shop each hostel's money is rung through.
+      Promise.all(hostelsFor(branch).map(async (h) => ({ h, r: await loadHostelRevenue(prevFrom, range.to, h.prop) }))),
     ]);
 
   const branchById = Object.fromEntries((branches ?? []).map((b) => [b.id, b]));
@@ -161,39 +161,45 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
   }
 
   // ---------------------------------------------------------------- hostel
-  // Every hostel payment is rung through Sathorn's Silom, so room revenue is
-  // already in Sathorn's sales. The PMS only adds what Silom can't know: the
-  // OTA commission, taken off as a cost (by night stayed). The room figures
-  // are kept for the note under the cards.
+  // Every hostel payment is rung through its shop's Silom (Sathorn, and
+  // Sukhumvit 22 for the s22 hostel), so room revenue is already in shop
+  // sales. The PMS only adds what Silom can't know: the OTA commission, taken
+  // off that shop as a cost (by night stayed). The room figures are kept for
+  // the note under the cards.
   let hostel: KpiData["hostel"] = null;
-  if (hostelRev) {
-    if (!hostelRev.ok) {
-      hostel = { revenue: 0, comm: 0, net: 0, nights: 0, error: hostelRev.error };
-    } else {
-      const sathornId = Object.keys(branchById).find((id) => branchById[id]?.slug === HOSTEL_BRANCH_SLUG);
-      const sb = sathornId ? perBranch.get(sathornId) : undefined;
-      hostel = { revenue: 0, comm: 0, net: 0, nights: 0, error: null };
-      for (const d of hostelRev.data.days) {
-        if (d.date >= range.from && d.date <= range.to) {
-          cost += d.comm;
-          grossProfit -= d.comm;
-          if (sb) {
-            sb.cost += d.comm;
-            if (sb.profit != null) sb.profit -= d.comm;
-          }
-          hostel.revenue += d.roomRev + d.extras - d.discounts;
-          hostel.comm += d.comm;
-          hostel.net += d.net;
-          hostel.nights += d.sold;
-          const dd = day(d.date);
-          dd.cost += d.comm;
-          if (dd.profit !== null) dd.profit -= d.comm;
-        } else if (d.date >= prevFrom && d.date <= prevTo) {
-          prevCost += d.comm;
-          if (prevProfit !== null) prevProfit -= d.comm;
+  const hostelErrors: string[] = [];
+  for (const { h, r } of hostelRev) {
+    if (!r.ok) {
+      hostelErrors.push(`${h.name}: ${r.error}`);
+      continue;
+    }
+    const shopId = Object.keys(branchById).find((id) => branchById[id]?.slug === h.branchSlug);
+    const sb = shopId ? perBranch.get(shopId) : undefined;
+    hostel ??= { revenue: 0, comm: 0, net: 0, nights: 0, error: null };
+    for (const d of r.data.days) {
+      if (d.date >= range.from && d.date <= range.to) {
+        cost += d.comm;
+        grossProfit -= d.comm;
+        if (sb) {
+          sb.cost += d.comm;
+          if (sb.profit != null) sb.profit -= d.comm;
         }
+        hostel.revenue += d.roomRev + d.extras - d.discounts;
+        hostel.comm += d.comm;
+        hostel.net += d.net;
+        hostel.nights += d.sold;
+        const dd = day(d.date);
+        dd.cost += d.comm;
+        if (dd.profit !== null) dd.profit -= d.comm;
+      } else if (d.date >= prevFrom && d.date <= prevTo) {
+        prevCost += d.comm;
+        if (prevProfit !== null) prevProfit -= d.comm;
       }
     }
+  }
+  if (hostelErrors.length) {
+    hostel ??= { revenue: 0, comm: 0, net: 0, nights: 0, error: null };
+    hostel.error = hostelErrors.join("; ");
   }
 
   const revDelta = prevRevenue ? ((revenue - prevRevenue) / prevRevenue) * 100 : null;

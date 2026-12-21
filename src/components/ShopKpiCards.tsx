@@ -204,9 +204,8 @@ export function ShopKpiCards({ d }: { d: KpiData }) {
 
       {d.hostel && (
         <p className="text-[12px] mt-2 mb-0" style={{ color: d.hostel.error ? "var(--warning)" : "var(--ink-muted)" }}>
-          {d.hostel.error
-            ? `Hostel OTA commission not taken off: ${d.hostel.error}`
-            : `Hostel rooms are in Sathorn's Silom sales. ${fmtTHB(d.hostel.comm)} OTA commission (from the PMS, ${d.hostel.nights} bed-nights) is taken off gross profit.`}
+          {`Hostel rooms are in the shops' Silom sales. ${fmtTHB(d.hostel.comm)} OTA commission (from the PMS, ${d.hostel.nights} bed-nights) is taken off gross profit.`}
+          {d.hostel.error && ` Not taken off for ${d.hostel.error}`}
         </p>
       )}
 

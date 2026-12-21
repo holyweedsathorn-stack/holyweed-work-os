@@ -204,6 +204,6 @@ export type PmsRevenue = {
  * commission taken off: the real fee where the booking has one, an OTA
  * invoice for full months, else the PMS's commission % for that channel.
  */
-export function pmsRevenue(from: string, to: string): Promise<PmsResult<PmsRevenue>> {
-  return call(`/api/workos/revenue?from=${from}&to=${to}&prop=sathorn`);
+export function pmsRevenue(from: string, to: string, prop = "sathorn"): Promise<PmsResult<PmsRevenue>> {
+  return call(`/api/workos/revenue?from=${from}&to=${to}&prop=${encodeURIComponent(prop)}`);
 }

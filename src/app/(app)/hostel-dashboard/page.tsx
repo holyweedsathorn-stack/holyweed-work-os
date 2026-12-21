@@ -9,7 +9,7 @@ import { fmtTHB } from "@/lib/types";
 import { fmtDate } from "@/lib/dates";
 import { DORM_BEDS, PRIVATE_ROOMS, UNITS, hostelViewFromPms, loadHostelDashboard } from "@/lib/hostel-dashboard";
 import { addDays } from "@/lib/types";
-import { loadHostelRevenue } from "@/lib/hostel-revenue";
+import { hostelsFor, loadHostelRevenue, mergeHostelRevenue, type HostelRevenueResult } from "@/lib/hostel-revenue";
 
 export const dynamic = "force-dynamic";
 
@@ -35,10 +35,22 @@ export default async function HostelDashboardPage({
   }
 
   const span = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86400000) + 1;
+  const hostels = hostelsFor(branch);
+  const loadAll = async (from: string, to: string): Promise<HostelRevenueResult> => {
+    const rs = await Promise.all(hostels.map((h) => loadHostelRevenue(from, to, h.prop)));
+    const bad = rs.find((r) => !r.ok);
+    if (bad && !bad.ok) return bad;
+    const merged = mergeHostelRevenue(rs.flatMap((r) => (r.ok ? [r.data] : [])));
+    return merged ? { ok: true, data: merged } : { ok: false, error: "No hostel at this shop." };
+  };
+  const admin = createAdminClient();
+  const { data: shopRows } =
+    branch === "all" ? { data: null } : await admin.from("branches").select("id").eq("org_id", guard.orgId).eq("slug", branch);
+  const shopIds = shopRows ? shopRows.map((b) => b.id as string) : null;
   const [log, pms, pmsPrev] = await Promise.all([
-    loadHostelDashboard(createAdminClient(), guard.orgId, range.from, range.to),
-    loadHostelRevenue(range.from, range.to),
-    loadHostelRevenue(addDays(range.from, -span), addDays(range.from, -1)),
+    loadHostelDashboard(admin, guard.orgId, range.from, range.to, shopIds),
+    loadAll(range.from, range.to),
+    loadAll(addDays(range.from, -span), addDays(range.from, -1)),
   ]);
   const rev = pms.ok ? pms.data : null;
   // Occupancy, check-ins and sources come from the PMS bookings when it's reachable;
@@ -55,7 +67,15 @@ export default async function HostelDashboardPage({
 
   return (
     <>
-      <Topbar title="Hostel dashboard" sub={`${UNITS} beds to sell: ${PRIVATE_ROOMS} private rooms + ${DORM_BEDS} dorm beds`} branch={branch} />
+      <Topbar
+        title="Hostel dashboard"
+        sub={
+          rev
+            ? `${hostels.map((h) => h.name).join(" + ")} · ${rev.units} beds to sell: ${rev.units - (rev.units_by_type.dorm ?? 0)} private rooms + ${rev.units_by_type.dorm ?? 0} dorm beds`
+            : `${UNITS} beds to sell: ${PRIVATE_ROOMS} private rooms + ${DORM_BEDS} dorm beds`
+        }
+        branch={branch}
+      />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
         <div className="mb-3.5">
           <DateRangePicker preset={range.preset} from={range.from} to={range.to} />
@@ -89,8 +109,8 @@ export default async function HostelDashboardPage({
             <>
               <p className="text-[12px] text-inkMuted mb-3">
                 Earned by night stayed, same as the PMS Reports tab. OTA commission is the real fee where the PMS has it (payout, fee or OTA
-                invoice), otherwise the commission % in PMS Setup. The room money itself is rung through Sathorn&apos;s Silom, so it&apos;s already in shop sales; only the OTA commission is taken off
-                Sathorn&apos;s gross profit.
+                invoice), otherwise the commission % in PMS Setup. The room money itself is rung through the shop&apos;s Silom (Sathorn or Sukhumvit 22), so it&apos;s already in shop sales;
+                only the OTA commission is taken off that shop&apos;s gross profit.
               </p>
               <div className="grid gap-2.5 grid-cols-2 lg:grid-cols-5">
                 <Mini label="Room revenue + extras" value={fmtTHB(t.roomRev + t.extras - t.discounts)} />
