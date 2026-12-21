@@ -184,7 +184,7 @@ export function pmsWalkIn(input: {
   return call("/api/workos/walk-in", { method: "POST", body: JSON.stringify(input) });
 }
 
-export type PmsRevenueDay = { date: string; sold: number; roomRev: number; extras: number; discounts: number; comm: number; net: number };
+export type PmsRevenueDay = { date: string; sold: number; soldDorm?: number; roomRev: number; extras: number; discounts: number; comm: number; net: number };
 export type PmsRevenue = {
   prop: string;
   from: string;
@@ -193,6 +193,9 @@ export type PmsRevenue = {
   units_by_type: Record<string, number>;
   totals: { sold: number; avail: number; roomRev: number; extras: number; discounts: number; comm: number; net: number };
   channels: Record<string, { label: string; stays: number; nights: number; rev: number; comm: number; actual: boolean }>;
+  /** Newer PMS versions only. */
+  arrivals?: { stays: number; nights: number };
+  in_house?: { private: number; dorm: number };
   days: PmsRevenueDay[];
 };
 

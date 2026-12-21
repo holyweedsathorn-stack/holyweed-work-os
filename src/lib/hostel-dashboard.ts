@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, bangkokToday } from "@/lib/types";
+import type { PmsRevenue } from "@/lib/pms";
 import { HOSTEL_ROOMS } from "@/lib/hostel-rooms";
 
 /**
@@ -159,6 +160,53 @@ export async function loadHostelDashboard(admin: SupabaseClient, orgId: string, 
     inHouse: { total: inHouse.length, private: inHouse.filter((s) => s.room_type === "private").length, dorm: inHouse.filter((s) => s.room_type === "dorm").length },
     sources: [...sources.entries()].map(([k, v]) => ({ key: k, label: SOURCE_LABEL[k] ?? k, ...v })).sort((a, b) => b.nights - a.nights),
     money,
+    weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, i) => ({ label, pct: wd[i].count ? wd[i].sum / wd[i].count : 0 })),
+  };
+}
+
+export type HostelView = Pick<Awaited<ReturnType<typeof loadHostelDashboard>>, "occupancy" | "prevOccupancy" | "arrivals" | "avgStay" | "inHouse" | "sources" | "weekdays">;
+
+/**
+ * The same dashboard figures worked out from the PMS bookings instead of the
+ * Hostel Log, so occupancy follows the booked dates and isn't thrown off by
+ * check-ins or check-outs pressed late at the desk. Null when the PMS is an
+ * older version without the room-type split.
+ */
+export function hostelViewFromPms(rev: PmsRevenue, prev: PmsRevenue | null): HostelView | null {
+  if (!rev.arrivals || !rev.in_house || rev.days.some((d) => d.soldDorm === undefined)) return null;
+  const today = bangkokToday();
+  const dormUnits = rev.units_by_type.dorm ?? 0;
+  const privUnits = rev.units - dormUnits;
+  const occ = (r: PmsRevenue) => {
+    const list = r.days.filter((d) => d.date <= today);
+    const sold = list.reduce((s, d) => s + d.sold, 0);
+    const dorm = list.reduce((s, d) => s + (d.soldDorm ?? 0), 0);
+    const n = list.length;
+    return {
+      nights: n,
+      unitNights: sold,
+      total: n && r.units ? sold / (n * r.units) : 0,
+      privatePct: n && privUnits ? (sold - dorm) / (n * privUnits) : 0,
+      dormPct: n && dormUnits ? dorm / (n * dormUnits) : 0,
+      byDay: list.map((d) => ({ date: d.date, pct: r.units ? d.sold / r.units : 0 })),
+    };
+  };
+  const cur = occ(rev);
+  const wd = Array.from({ length: 7 }, () => ({ sum: 0, count: 0 }));
+  for (const d of cur.byDay) {
+    const i = (new Date(`${d.date}T00:00:00Z`).getUTCDay() + 6) % 7;
+    wd[i].sum += d.pct;
+    wd[i].count++;
+  }
+  return {
+    occupancy: cur,
+    prevOccupancy: prev ? occ(prev).total : 0,
+    arrivals: rev.arrivals.stays,
+    avgStay: rev.arrivals.stays ? rev.arrivals.nights / rev.arrivals.stays : null,
+    inHouse: { total: rev.in_house.private + rev.in_house.dorm, ...rev.in_house },
+    sources: Object.entries(rev.channels)
+      .map(([k, c]) => ({ key: k === "walkin" ? "direct" : k, label: c.label, stays: c.stays, nights: c.nights }))
+      .sort((a, b) => b.nights - a.nights),
     weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, i) => ({ label, pct: wd[i].count ? wd[i].sum / wd[i].count : 0 })),
   };
 }

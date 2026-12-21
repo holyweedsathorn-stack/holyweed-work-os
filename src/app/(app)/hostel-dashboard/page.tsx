@@ -7,7 +7,8 @@ import { BarList } from "@/components/BarList";
 import { resolveRange } from "@/lib/range";
 import { fmtTHB } from "@/lib/types";
 import { fmtDate } from "@/lib/dates";
-import { DORM_BEDS, PRIVATE_ROOMS, UNITS, loadHostelDashboard } from "@/lib/hostel-dashboard";
+import { DORM_BEDS, PRIVATE_ROOMS, UNITS, hostelViewFromPms, loadHostelDashboard } from "@/lib/hostel-dashboard";
+import { addDays } from "@/lib/types";
 import { loadHostelRevenue } from "@/lib/hostel-revenue";
 
 export const dynamic = "force-dynamic";
@@ -33,11 +34,17 @@ export default async function HostelDashboardPage({
     );
   }
 
-  const [d, pms] = await Promise.all([
+  const span = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86400000) + 1;
+  const [log, pms, pmsPrev] = await Promise.all([
     loadHostelDashboard(createAdminClient(), guard.orgId, range.from, range.to),
     loadHostelRevenue(range.from, range.to),
+    loadHostelRevenue(addDays(range.from, -span), addDays(range.from, -1)),
   ]);
   const rev = pms.ok ? pms.data : null;
+  // Occupancy, check-ins and sources come from the PMS bookings when it's reachable;
+  // the Hostel Log is the fallback and still supplies the money taken at the desk.
+  const fromPms = rev ? hostelViewFromPms(rev, pmsPrev.ok ? pmsPrev.data : null) : null;
+  const d = { ...log, ...(fromPms ?? {}) };
   const t = rev?.totals;
   const chanRows = rev ? Object.entries(rev.channels).sort((a, b) => b[1].rev - a[1].rev) : [];
   const occ = d.occupancy;
@@ -57,12 +64,12 @@ export default async function HostelDashboardPage({
         <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4">
           <Kpi
             label="Occupancy"
-            value={t && t.avail ? pct(t.sold / t.avail) : occ.nights ? pct(occ.total) : "—"}
+            value={occ.nights ? pct(occ.total) : t && t.avail ? pct(t.sold / t.avail) : "—"}
             sub={
-              t && t.avail
-                ? `${t.sold} of ${t.avail} bed-nights, from the PMS`
-                : occ.nights
-                  ? `${diff >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(diff * 100))} pts vs. previous ${occ.nights} days`
+              occ.nights && (!fromPms || pmsPrev.ok)
+                ? `${diff >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(diff * 100))} pts vs. previous ${occ.nights} days`
+                : t && t.avail
+                  ? `${t.sold} of ${t.avail} bed-nights`
                   : "No nights yet in this range"
             }
             color={diff >= 0 ? "var(--good)" : "var(--critical)"}
@@ -144,7 +151,7 @@ export default async function HostelDashboardPage({
         <div className="grid gap-3.5 grid-cols-1 lg:grid-cols-3 mt-3.5">
           <div className="card">
             <h3 className="font-display text-[15px] font-semibold mb-1">Where guests book</h3>
-            <p className="text-[12px] text-inkMuted mb-3">Nights from guests who checked in in this range.</p>
+            <p className="text-[12px] text-inkMuted mb-3">{fromPms ? "Bed-nights stayed in this range, by booking channel." : "Nights from guests who checked in in this range."}</p>
             {d.sources.length === 0 ? (
               <p className="text-[13px] text-inkMuted m-0">No check-ins in this range.</p>
             ) : (
@@ -171,8 +178,9 @@ export default async function HostelDashboardPage({
         </div>
 
         <p className="text-[11.5px] text-inkMuted mt-3.5">
-          Worked out from the Hostel Log (including stays copied from the PMS). A guest never checked out still counts as in house, so check out
-          everyone who has left to keep these numbers right.
+          {fromPms
+            ? "Occupancy, check-ins, sources and in house come from the PMS bookings (the booked dates). \"Taken at the desk\" comes from the Hostel Log."
+            : "Worked out from the Hostel Log, because the PMS couldn't be reached. A guest never checked out still counts as in house, so check out everyone who has left to keep these numbers right."}
         </p>
       </div>
     </>
