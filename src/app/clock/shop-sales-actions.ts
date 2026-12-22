@@ -176,6 +176,8 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
         card,
         promptpay,
         delivery,
+        // the profit staff copied from Silom's end-of-day report, if they typed it
+        ...(profit != null ? { profit } : {}),
         source: "staff",
       },
       { onConflict: "branch_id,sale_date" }
