@@ -42,7 +42,7 @@ export function DateRangePicker({
 
   function choosePreset(id: string) {
     setCustom(false);
-    go({ period: id === "month" ? null : id, from: null, to: null });
+    go({ period: id, from: null, to: null });
   }
 
   function applyCustom() {
