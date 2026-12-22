@@ -1,8 +1,8 @@
 /**
  * Each hostel's room inventory, keyed by its PMS property ("sathorn", "s22").
  * Holy Hostel Sathorn: private rooms 202, 302, 402, 501, and two dorms,
- * 201 (8 beds) and 401 (6 beds). Holy Hostel Sukhumvit 22: private room 301
- * and two 4-bed dorms, 401 and 402 (as set up in the PMS). Kept in one place
+ * 201 (8 beds) and 401 (6 beds). Holy Hostel Sukhumvit 22: private rooms 301
+ * and 302, and two 4-bed dorms, 401 and 402 (as set up in the PMS). Kept in one place
  * so the check-in form's dropdown and the server-side validation in
  * checkInGuest() can never disagree about which rooms exist, which are
  * dorms, or how many beds a dorm has.
@@ -29,6 +29,7 @@ export const HOSTEL_ROOMS_BY_PROP: Record<HostelProp, HostelRoom[]> = {
   ],
   s22: [
     { number: "301", type: "private" },
+    { number: "302", type: "private" },
     { number: "401", type: "dorm", beds: 4 },
     { number: "402", type: "dorm", beds: 4 },
   ],
