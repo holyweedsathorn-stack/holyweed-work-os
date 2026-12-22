@@ -63,9 +63,34 @@ export default async function ShopPage({
     })),
   ];
 
+  // Latest real Silom reading per branch. A reading of ฿0 and no bills is skipped: Silom
+  // reads empty once the day has been closed on the till, which can happen just before the
+  // nightly read. The staff's end-of-day log stands in when it is newer than any reading.
   const latestSnapshotByBranch = new Map<string, any>();
   for (const snap of (liveSnapshots ?? []) as any[]) {
+    if (!(Number(snap.sales) > 0 || Number(snap.bill_count) > 0)) continue;
     if (!latestSnapshotByBranch.has(snap.branch_id)) latestSnapshotByBranch.set(snap.branch_id, snap);
+  }
+  const { data: staffLogs } = await admin
+    .from("shop_sales_log")
+    .select("branch_id, sale_date, cash_counted, card, promptpay, delivery, hostel_ota, profit, created_at")
+    .eq("org_id", me?.org_id ?? "")
+    .gte("sale_date", addDays(today, -2))
+    .order("sale_date", { ascending: false });
+  for (const l of (staffLogs ?? []) as any[]) {
+    const snap = latestSnapshotByBranch.get(l.branch_id);
+    if (snap && bangkokDateOf(snap.captured_at) >= l.sale_date) continue;
+    if (snap?.fromStaff) continue;
+    const total = ["cash_counted", "card", "promptpay", "delivery", "hostel_ota"].reduce((t, k) => t + (Number(l[k]) || 0), 0);
+    latestSnapshotByBranch.set(l.branch_id, {
+      branch_id: l.branch_id,
+      captured_at: l.created_at,
+      sales: total,
+      profit: l.profit,
+      bill_count: null,
+      fromStaff: true,
+      saleDate: l.sale_date,
+    });
   }
 
   // --------------------------------------------------------------- charts
@@ -225,4 +250,9 @@ export default async function ShopPage({
       </div>
     </>
   );
+}
+
+/** YYYY-MM-DD in Bangkok for a timestamp. */
+function bangkokDateOf(iso: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date(iso));
 }

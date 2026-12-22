@@ -1,9 +1,9 @@
 import { fmtTHB, type Branch } from "@/lib/types";
 
 /**
- * "Right now" numbers straight from Silom, refreshed by a Vercel Cron job
- * every ~15 minutes (src/app/api/cron/silom-sync/route.ts) since Silom has
- * no live push of its own. Deliberately separate from the date-range charts
+ * The latest numbers straight from Silom, read by the nightly cron job
+ * (src/app/api/cron/silom-sync/route.ts) since Silom has no live push of its
+ * own; the staff's end-of-day log stands in when it is newer. Deliberately separate from the date-range charts
  * below it -- this ignores whatever period is selected and always shows the
  * latest snapshot per branch, because "what's happening right now" doesn't
  * have a date range.
@@ -29,7 +29,7 @@ export function LiveSalesStrip({
         <div key={branch.id} className="card">
           <div className="flex items-center justify-between gap-2">
             <div className="text-[12px] font-semibold uppercase tracking-wide text-inkMuted">
-              {branch.name} · Live from Silom
+              {branch.name} · {snap.fromStaff ? "Staff end-of-day log" : "Live from Silom"}
             </div>
             <div className="flex items-center gap-1.5">
               <span
@@ -37,7 +37,7 @@ export function LiveSalesStrip({
                 style={{ background: "var(--good)" }}
               />
               <span className="text-[11.5px] text-inkMuted">
-                as of {formatAsOf(snap.captured_at)}
+                {snap.fromStaff ? "logged" : "as of"} {formatAsOf(snap.captured_at)}
               </span>
             </div>
           </div>
@@ -45,7 +45,7 @@ export function LiveSalesStrip({
           <div className="flex items-end gap-5 mt-2.5 flex-wrap">
             <div>
               <div className="num text-[24px] font-semibold">{fmtTHB(Number(snap.sales) || 0)}</div>
-              <div className="text-[11.5px] text-inkMuted">Sales today</div>
+              <div className="text-[11.5px] text-inkMuted">{salesLabel(snap.saleDate ?? bangkokDay(snap.captured_at))}</div>
             </div>
             {snap.profit != null && (
               <div>
@@ -68,10 +68,19 @@ export function LiveSalesStrip({
   );
 }
 
+const bangkokDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date(iso));
+
+/** "Sales today", or the day the numbers are for once it's past midnight ("Sales Tue 22 Dec"). */
+function salesLabel(day: string) {
+  if (day === bangkokDay(new Date().toISOString())) return "Sales today";
+  const d = new Date(`${day}T00:00:00Z`);
+  return `Sales ${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}`;
+}
+
+/** "11:57 PM", with the day in front when it isn't today ("22 Dec, 11:57 PM"). */
 function formatAsOf(iso: string) {
-  return new Date(iso).toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Bangkok",
-  });
+  const time = new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
+  if (bangkokDay(iso) === bangkokDay(new Date().toISOString())) return time;
+  const day = new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" });
+  return `${day}, ${time}`;
 }
