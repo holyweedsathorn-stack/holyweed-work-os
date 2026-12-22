@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
 import { checkInGuest, type BookingSource, type PaymentMethod } from "@/app/clock/hostel-actions";
-import { HOSTEL_ROOMS, findHostelRoom } from "@/lib/hostel-rooms";
+import { findHostelRoom, hostelRoomsFor, type HostelProp } from "@/lib/hostel-rooms";
 import { compressImage } from "@/lib/compress-image";
 import { requestLineShare } from "@/components/ShareToLine";
 import { DateInput } from "@/components/DateInput";
@@ -132,7 +132,7 @@ export type CheckinPrefill = {
   pmsRef: string;
   unitLabel: string;
   guestName: string;
-  roomNumber: string; // "" when the PMS unit doesn't match a room in HOSTEL_ROOMS
+  roomNumber: string; // "" when the PMS unit doesn't match a room in this hostel's list
   bedNumber: string;
   checkInDate: string;
   expectedCheckoutDate: string;
@@ -146,10 +146,13 @@ export type CheckinPrefill = {
  * staff still add the photos and confirm room and payment.
  */
 export function HostelCheckinForm({
+  prop = "sathorn",
   prefill,
   onDone,
   onCancel,
 }: {
+  /** Which hostel's rooms to offer: the one at the staff member's branch. */
+  prop?: HostelProp;
   prefill?: CheckinPrefill | null;
   onDone?: () => void;
   onCancel?: () => void;
@@ -185,7 +188,7 @@ export function HostelCheckinForm({
     });
   }
 
-  const selectedRoom = findHostelRoom(roomNumber);
+  const selectedRoom = findHostelRoom(roomNumber, prop);
 
   function reset() {
     formRef.current?.reset();
@@ -318,7 +321,7 @@ export function HostelCheckinForm({
                 <option value="" disabled>
                   Choose a room
                 </option>
-                {HOSTEL_ROOMS.map((r) => (
+                {hostelRoomsFor(prop).map((r) => (
                   <option key={r.number} value={r.number}>
                     {r.number} — {r.type === "dorm" ? `Dorm (${r.beds} beds)` : "Private"}
                   </option>

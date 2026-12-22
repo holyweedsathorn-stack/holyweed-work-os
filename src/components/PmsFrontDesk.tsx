@@ -4,14 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { checkOutGuest, checkOutPmsBooking, listPmsFrontDesk, undoGuestCheckIn, type PmsAwareResult, type PmsFrontDeskView } from "@/app/clock/hostel-actions";
 import { requestLineShare } from "@/components/ShareToLine";
 import { HostelCheckinForm, type CheckinPrefill } from "@/components/HostelCheckinForm";
-import { paymentForPmsChannel, roomForPmsUnit, sourceForPmsChannel } from "@/lib/hostel-rooms";
+import { paymentForPmsChannel, roomForPmsUnit, sourceForPmsChannel, type HostelProp } from "@/lib/hostel-rooms";
 import type { PmsBooking } from "@/lib/pms";
 import { fmtDate } from "@/lib/dates";
 
 const REFRESH_MS = 60_000;
 
-function toPrefill(b: PmsBooking): CheckinPrefill {
-  const { roomNumber, bedNumber } = roomForPmsUnit(b.unit); // no match: staff choose the room
+function toPrefill(b: PmsBooking, prop: HostelProp): CheckinPrefill {
+  const { roomNumber, bedNumber } = roomForPmsUnit(b.unit, prop); // no match: staff choose the room
   return {
     pmsBookingId: b.id,
     pmsRef: b.ref,
@@ -65,9 +65,11 @@ export function PmsFrontDesk() {
     };
   }, [load]);
 
+  const prop: HostelProp = view?.prop ?? "sathorn";
   const form = (
     <HostelCheckinForm
-      key={prefill?.pmsBookingId ?? "manual"}
+      key={`${prop}-${prefill?.pmsBookingId ?? "manual"}`}
+      prop={prop}
       prefill={prefill}
       onDone={() => {
         setPrefill(null);
@@ -182,7 +184,7 @@ export function PmsFrontDesk() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPrefill(toPrefill(b))}
+                        onClick={() => setPrefill(toPrefill(b, prop))}
                         disabled={prefill?.pmsBookingId === b.id}
                         className="rounded-[10px] px-4 text-[13px] font-bold text-white disabled:opacity-60 flex-none"
                         style={{ background: "var(--accent)", minHeight: 44 }}

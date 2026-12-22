@@ -1,7 +1,9 @@
 /**
- * Holy Hostel's actual room inventory — private rooms 202, 302, 402, 501,
- * and two dorms: 201 (8 beds) and 401 (6 beds). Kept in one place so the
- * check-in form's dropdown and the server-side validation in
+ * Each hostel's room inventory, keyed by its PMS property ("sathorn", "s22").
+ * Holy Hostel Sathorn: private rooms 202, 302, 402, 501, and two dorms,
+ * 201 (8 beds) and 401 (6 beds). Holy Hostel Sukhumvit 22: private rooms 301
+ * and 302, and two 4-bed dorms, 401 and 402 (as set up in the PMS). Kept in one place
+ * so the check-in form's dropdown and the server-side validation in
  * checkInGuest() can never disagree about which rooms exist, which are
  * dorms, or how many beds a dorm has.
  */
@@ -14,17 +16,39 @@ export type HostelRoom = {
   beds?: number; // only set for a dorm
 };
 
-export const HOSTEL_ROOMS: HostelRoom[] = [
-  { number: "201", type: "dorm", beds: 8 },
-  { number: "202", type: "private" },
-  { number: "302", type: "private" },
-  { number: "401", type: "dorm", beds: 6 },
-  { number: "402", type: "private" },
-  { number: "501", type: "private" },
-];
+export type HostelProp = "sathorn" | "s22";
 
-export function findHostelRoom(roomNumber: string): HostelRoom | undefined {
-  return HOSTEL_ROOMS.find((r) => r.number === roomNumber);
+export const HOSTEL_ROOMS_BY_PROP: Record<HostelProp, HostelRoom[]> = {
+  sathorn: [
+    { number: "201", type: "dorm", beds: 8 },
+    { number: "202", type: "private" },
+    { number: "302", type: "private" },
+    { number: "401", type: "dorm", beds: 6 },
+    { number: "402", type: "private" },
+    { number: "501", type: "private" },
+  ],
+  s22: [
+    { number: "301", type: "private" },
+    { number: "302", type: "private" },
+    { number: "401", type: "dorm", beds: 4 },
+    { number: "402", type: "dorm", beds: 4 },
+  ],
+};
+
+/** Holy Hostel Sathorn's rooms (the hostel dashboard's fallback when the PMS can't be read). */
+export const HOSTEL_ROOMS: HostelRoom[] = HOSTEL_ROOMS_BY_PROP.sathorn;
+
+/** Which hostel a shop branch runs: Sukhumvit 22's hostel for the Sukhumvit branch, else Sathorn's. */
+export function propForBranchSlug(slug: string | null | undefined): HostelProp {
+  return slug === "sukhumvit" ? "s22" : "sathorn";
+}
+
+export function hostelRoomsFor(prop: HostelProp = "sathorn"): HostelRoom[] {
+  return HOSTEL_ROOMS_BY_PROP[prop] ?? HOSTEL_ROOMS_BY_PROP.sathorn;
+}
+
+export function findHostelRoom(roomNumber: string, prop: HostelProp = "sathorn"): HostelRoom | undefined {
+  return hostelRoomsFor(prop).find((r) => r.number === roomNumber);
 }
 
 // PMS channel key -> hostel log booking source / payment method
@@ -56,9 +80,12 @@ export function paymentForPmsChannel(channel: string): "ota_collect" | "cash" {
  * roomNumber; a dorm bed number outside the dorm's beds gives an empty
  * bedNumber.
  */
-export function roomForPmsUnit(unit: { group: string; name: string }): { room: HostelRoom | null; roomNumber: string; bedNumber: string } {
+export function roomForPmsUnit(
+  unit: { group: string; name: string },
+  prop: HostelProp = "sathorn"
+): { room: HostelRoom | null; roomNumber: string; bedNumber: string } {
   const text = `${unit.group} ${unit.name}`;
-  const room = HOSTEL_ROOMS.find((r) => new RegExp(`(^|\\D)${r.number}(\\D|$)`).test(text));
+  const room = hostelRoomsFor(prop).find((r) => new RegExp(`(^|\\D)${r.number}(\\D|$)`).test(text));
   if (!room) return { room: null, roomNumber: "", bedNumber: "" };
   if (room.type !== "dorm") return { room, roomNumber: room.number, bedNumber: "" };
   const bed = Number(unit.name.match(/bed\s*(\d+)/i)?.[1] ?? unit.name.match(/^\D*(\d{1,2})\D*$/)?.[1]);

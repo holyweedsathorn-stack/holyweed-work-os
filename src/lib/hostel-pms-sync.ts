@@ -1,5 +1,5 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { paymentForPmsChannel, roomForPmsUnit, sourceForPmsChannel } from "@/lib/hostel-rooms";
+import { HOSTEL_ROOMS_BY_PROP, paymentForPmsChannel, propForBranchSlug, roomForPmsUnit, sourceForPmsChannel, type HostelProp } from "@/lib/hostel-rooms";
 import { pmsCancel, pmsSetStatus, pmsSync, pmsWalkIn, type PmsSyncBooking } from "@/lib/pms";
 
 /**
@@ -67,6 +67,27 @@ export function bangkokDate(iso?: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(iso ? new Date(iso) : new Date());
 }
 
+/**
+ * Which hostel each branch runs, both ways: a branch's PMS property ("sathorn", "s22") and the
+ * branch a PMS property's guests are logged under. Room numbers repeat between the two hostels,
+ * so every call to the PMS has to say which one it means.
+ */
+export async function hostelBranches(admin: Admin, orgId: string) {
+  const { data } = await admin.from("branches").select("id, slug").eq("org_id", orgId);
+  const propOf = new Map<string, HostelProp>();
+  const branchOf = new Map<HostelProp, string>();
+  for (const b of (data ?? []) as { id: string; slug: string }[]) {
+    if (b.slug !== "sathorn" && b.slug !== "sukhumvit") continue;
+    const prop = propForBranchSlug(b.slug);
+    propOf.set(b.id, prop);
+    branchOf.set(prop, b.id);
+  }
+  return { propOf: (branchId: string | null | undefined): HostelProp => (branchId && propOf.get(branchId)) || "sathorn", branchOf };
+}
+type HostelBranches = Awaited<ReturnType<typeof hostelBranches>>;
+
+const isProp = (p: string | undefined): p is HostelProp => !!p && p in HOSTEL_ROOMS_BY_PROP;
+
 const norm = (s: string | null | undefined) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
@@ -88,8 +109,10 @@ export async function pushStayToPms(
 
   let bookingId = stay.pms_booking_id;
   if (!bookingId) {
+    const { propOf } = await hostelBranches(admin, orgId);
     const walkIn = await pmsWalkIn({
       stayId: stay.id,
+      prop: propOf(stay.branch_id),
       guestName: stay.guest_name,
       roomNumber: stay.room_number,
       bedNumber: stay.bed_number,
@@ -125,25 +148,6 @@ export async function pushStayToPms(
     .eq("id", stayId);
   if (error) return { ok: false, error: error.message };
   return { ok: true, bookingId };
-}
-
-/**
- * Where guests checked in on the PMS go on the log: the branch the desk itself logs hostel guests
- * under (that of the latest check-in done on Work OS), so they show on the same "your branch"
- * list as everyone else; with no such check-in yet, the Sathorn branch.
- */
-async function hostelBranchId(admin: Admin, orgId: string): Promise<string | null> {
-  const { data: latest } = await admin
-    .from("hostel_stays")
-    .select("branch_id")
-    .eq("org_id", orgId)
-    .eq("origin", "workos")
-    .order("checked_in_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (latest?.branch_id) return latest.branch_id as string;
-  const { data } = await admin.from("branches").select("id").eq("org_id", orgId).eq("slug", "sathorn").maybeSingle();
-  return (data?.id as string | undefined) ?? null;
 }
 
 /** Delete log entries and their photos. Returns the database error, if any. */
@@ -249,9 +253,22 @@ export async function takeOverPmsStay(admin: Admin, orgId: string, bookingId: st
   return deleteStays(admin, orgId, rows);
 }
 
-/** Copy the PMS's status, dates, room and name onto a linked stay. Returns the columns that changed. */
-function patchFromPms(stay: StayRow, b: PmsSyncBooking): Record<string, unknown> {
+/**
+ * Copy the PMS's status, dates, room and name onto a linked stay. Returns the columns that changed.
+ * A guest who came from the PMS also follows its hostel (branch). One checked in here keeps the
+ * branch staff checked them in at, and its room is only copied when the PMS has them in that same
+ * hostel (a booking put in the other hostel by mistake must not rename the room here).
+ */
+function patchFromPms(stay: StayRow, b: PmsSyncBooking, hostels: HostelBranches): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
+  let prop = hostels.propOf(stay.branch_id);
+  const bookingProp = isProp(b.prop) ? b.prop : prop; // older PMS: assume the stay's own hostel
+  const branchId = hostels.branchOf.get(bookingProp);
+  if (bookingProp !== prop && stay.origin === "pms" && branchId) {
+    patch.branch_id = branchId;
+    prop = bookingProp;
+  }
+  const sameHostel = prop === bookingProp;
   if (b.status === "checked_out" && !stay.checked_out_at) {
     patch.checked_out_at = b.checkedOutAt || new Date().toISOString();
     patch.checked_out_employee_id = null;
@@ -264,8 +281,8 @@ function patchFromPms(stay: StayRow, b: PmsSyncBooking): Record<string, unknown>
     patch.checked_out_employee_name = null;
   }
   if (b.checkOut && b.checkOut !== stay.expected_checkout_date) patch.expected_checkout_date = b.checkOut;
-  const r = roomForPmsUnit(b.unit);
-  if (r.room && (r.roomNumber !== stay.room_number || (r.bedNumber || null) !== stay.bed_number)) {
+  const r = roomForPmsUnit(b.unit, prop);
+  if (sameHostel && r.room && (r.roomNumber !== stay.room_number || (r.bedNumber || null) !== stay.bed_number)) {
     patch.room_number = r.roomNumber;
     patch.room_type = r.room.type;
     patch.bed_number = r.bedNumber || null;
@@ -276,8 +293,8 @@ function patchFromPms(stay: StayRow, b: PmsSyncBooking): Record<string, unknown>
 }
 
 /** A new log entry for a guest checked in on the PMS (no photos, no Work OS staff member). */
-function stayFromPms(orgId: string, branchId: string, b: PmsSyncBooking) {
-  const r = roomForPmsUnit(b.unit);
+function stayFromPms(orgId: string, branchId: string, prop: HostelProp, b: PmsSyncBooking) {
+  const r = roomForPmsUnit(b.unit, prop);
   const source = sourceForPmsChannel(b.channel);
   return {
     org_id: orgId,
@@ -353,7 +370,8 @@ async function runSync(admin: Admin, orgId: string): Promise<string | null> {
 
     // 2. What the PMS has now.
     const linked = stays.filter((s) => s.pms_booking_id);
-    const pms = await pmsSync([...new Set(linked.map((s) => s.pms_booking_id as string))]);
+    const hostels = await hostelBranches(admin, orgId);
+    const pms = await pmsSync([...new Set(linked.map((s) => s.pms_booking_id as string))], Object.keys(HOSTEL_ROOMS_BY_PROP));
     if (!pms.ok) return pms.code === "not_configured" ? null : `Couldn't sync with the PMS: ${pms.message}`;
     const byBooking = new Map(pms.bookings.map((b) => [b.id, b]));
 
@@ -370,7 +388,7 @@ async function runSync(admin: Admin, orgId: string): Promise<string | null> {
         if (s.origin === "pms") toDelete.push(s);
         continue;
       }
-      const patch = patchFromPms(s, b);
+      const patch = patchFromPms(s, b, hostels);
       if (Object.keys(patch).length) {
         const { error } = await admin.from("hostel_stays").update({ ...patch, pms_synced_at: new Date().toISOString() }).eq("id", s.id);
         noteError(error);
@@ -393,26 +411,30 @@ async function runSync(admin: Admin, orgId: string): Promise<string | null> {
         fresh.map((b) => b.id)
       );
     const knownIds = new Set((known ?? []).map((k) => k.pms_booking_id as string));
-    const branchId = await hostelBranchId(admin, orgId);
-    if (!branchId) return "Couldn't add PMS guests to the log: no hostel branch found.";
-
     for (const b of fresh) {
       if (knownIds.has(b.id)) continue;
+      // Older PMS versions don't say which hostel, and only ever send Sathorn's guests.
+      const prop: HostelProp = isProp(b.prop) ? b.prop : "sathorn";
+      const branchId = hostels.branchOf.get(prop);
+      if (!branchId) {
+        noteError({ message: `no branch found for the ${prop} hostel` });
+        continue;
+      }
       // Typed into both apps the old way (before they were linked)? Link that entry instead of adding a second.
       const twin = stays.find(
-        (s) => !s.pms_booking_id && !s.pms_sync_error && !s.checked_out_at && b.guestName && norm(s.guest_name) === norm(b.guestName)
+        (s) => !s.pms_booking_id && !s.pms_sync_error && !s.checked_out_at && hostels.propOf(s.branch_id) === prop && b.guestName && norm(s.guest_name) === norm(b.guestName)
       );
       if (twin && b.status === "checked_in") {
         const { error } = await admin
           .from("hostel_stays")
-          .update({ ...patchFromPms(twin, b), pms_booking_id: b.id, pms_ref: b.ref, pms_synced_at: new Date().toISOString() })
+          .update({ ...patchFromPms(twin, b, hostels), pms_booking_id: b.id, pms_ref: b.ref, pms_synced_at: new Date().toISOString() })
           .eq("id", twin.id);
         noteError(error);
         twin.pms_booking_id = b.id;
         continue;
       }
       // A unique index on pms_booking_id stops two screens adding the same guest twice (23505: fine).
-      const { error } = await admin.from("hostel_stays").insert(stayFromPms(orgId, branchId, b));
+      const { error } = await admin.from("hostel_stays").insert(stayFromPms(orgId, branchId, prop, b));
       if (error && (error as { code?: string }).code !== "23505") noteError(error);
     }
     return writeError ? `Couldn't copy every PMS guest onto the log: ${writeError}` : null;

@@ -5,10 +5,10 @@ import { requireEmployee, requireEmployeeOrManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkingBranch } from "@/lib/working-branch";
 import { notifyManagers } from "@/lib/notify";
-import { findHostelRoom } from "@/lib/hostel-rooms";
+import { findHostelRoom, type HostelProp } from "@/lib/hostel-rooms";
 import { addDays } from "@/lib/types";
 import { pmsExtend, pmsFrontDesk, pmsSetStatus, pmsWalkIn, type PmsBooking, type PmsErrorCode } from "@/lib/pms";
-import { bangkokDate, cancelStay, pushStayToPms, syncHostelWithPms, takeOverPmsStay, undoCheckIn } from "@/lib/hostel-pms-sync";
+import { bangkokDate, cancelStay, hostelBranches, pushStayToPms, syncHostelWithPms, takeOverPmsStay, undoCheckIn } from "@/lib/hostel-pms-sync";
 
 const BUCKET = "hostel-checkins";
 const SIGNED_URL_TTL = 60 * 10; // 10 minutes, same as the other photo logs.
@@ -104,11 +104,17 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
   const roomNumber = String(formData.get("room_number") || "").trim().slice(0, 40);
   if (!roomNumber) return { ok: false, error: "Choose a room." };
 
+  // Which hostel: the one at the branch this staff member is working at
+  // (room numbers repeat between Sathorn and Sukhumvit 22).
+  const admin = createAdminClient();
+  const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
+  const prop = (await hostelBranches(admin, guard.orgId)).propOf(branchId);
+
   // The room list — which rooms exist, which are dorms, how many beds — is
   // decided here, server-side, from the real inventory. A hidden room_type
   // field from the client is never trusted for this.
-  const room = findHostelRoom(roomNumber);
-  if (!room) return { ok: false, error: "That room number isn't in the hostel's room list." };
+  const room = findHostelRoom(roomNumber, prop);
+  if (!room) return { ok: false, error: `Room ${roomNumber} isn't in this hostel's room list.` };
   const roomType: RoomType = room.type;
 
   const bedNumberRaw = String(formData.get("bed_number") || "").trim().slice(0, 40);
@@ -182,8 +188,6 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
   const roomKey = checkPhoto(formData.get("room_key_photo"), "room key photo");
   if ("error" in roomKey) return { ok: false, error: roomKey.error };
 
-  const admin = createAdminClient();
-
   // Checking in a PMS arrival: mark it checked in over there FIRST, so a
   // refusal (arriving early, cancelled, closed month) comes back before any
   // passport photo is uploaded. Safe to repeat -- if the insert below fails
@@ -200,6 +204,7 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
     // so "that room is booked" stops it while staff can still pick another.
     const pms = await pmsWalkIn({
       stayId,
+      prop,
       guestName,
       roomNumber,
       bedNumber,
@@ -237,7 +242,6 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
     if (!pms.ok) return { ok: false, error: `PMS: ${pms.message}` };
     pmsRef = pms.booking.ref;
   }
-  const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
 
   const extOf = (name: string) => (name.match(/\.[a-zA-Z0-9]+$/)?.[0] || ".jpg").toLowerCase();
   const passportPaths = passportFiles.map(
@@ -529,11 +533,13 @@ export async function cancelHostelStay(
 export type PmsFrontDeskView =
   | {
       ok: true;
+      /** The hostel at the staff member's branch: its rooms are the ones on the check-in form. */
+      prop: HostelProp;
       date: string;
       arrivals: PmsBooking[];
       inHouse: (PmsBooking & { inLog: boolean; stayId: string | null })[];
     }
-  | { ok: false; code: PmsErrorCode; error: string };
+  | { ok: false; code: PmsErrorCode; error: string; prop?: HostelProp };
 
 /**
  * Today's PMS arrivals and in-house guests for the clock screen. Each
@@ -545,10 +551,12 @@ export async function listPmsFrontDesk(): Promise<PmsFrontDeskView> {
   const guard = await requireEmployee("clock.listPmsFrontDesk");
   if (!guard.ok) return { ok: false, code: "unauthorized", error: guard.error };
 
-  const pms = await pmsFrontDesk();
-  if (!pms.ok) return { ok: false, code: pms.code, error: pms.message };
-
   const admin = createAdminClient();
+  const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
+  const prop = (await hostelBranches(admin, guard.orgId)).propOf(branchId);
+  const pms = await pmsFrontDesk(prop);
+  if (!pms.ok) return { ok: false, code: pms.code, error: pms.message, prop };
+
   const ids = pms.inHouse.map((b) => b.id);
   const { data: linked } = ids.length
     ? await admin.from("hostel_stays").select("id, pms_booking_id, checked_out_at").eq("org_id", guard.orgId).in("pms_booking_id", ids)
@@ -559,6 +567,7 @@ export async function listPmsFrontDesk(): Promise<PmsFrontDeskView> {
 
   return {
     ok: true,
+    prop,
     date: pms.date,
     arrivals: pms.arrivals,
     inHouse: pms.inHouse.map((b) => ({ ...b, inLog: inLog.has(b.id), stayId: openStay.get(b.id) ?? null })),
