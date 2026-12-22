@@ -2,6 +2,7 @@
 
 import { addDays } from "@/lib/types";
 import { revalidatePath } from "next/cache";
+import { getAuthContext } from "@/lib/auth-context";
 import { requireManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkTaskPhoto, toImage } from "@/lib/photo-check";
@@ -226,6 +227,9 @@ function buildTodayBoard(input: {
 export async function loadTodayChecklists(
   date?: string
 ): Promise<{ today: TodayBoard; checklistCount: number } | { error: string }> {
+  // Staff who open a manager page are sent to the clock screen by the layout, but the page
+  // starts loading at the same time: answer them quietly instead of logging a refusal.
+  if ((await getAuthContext()).me?.role === "staff") return { error: "Only owners and managers can do that." };
   const guard = await requireManager("checklists.today");
   if (!guard.ok) return { error: guard.error };
 
