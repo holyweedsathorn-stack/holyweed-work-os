@@ -212,3 +212,17 @@ export type PmsRevenue = {
 export function pmsRevenue(from: string, to: string, prop = "sathorn"): Promise<PmsResult<PmsRevenue>> {
   return call(`/api/workos/revenue?from=${from}&to=${to}&prop=${encodeURIComponent(prop)}`);
 }
+
+export type PmsReceivables = {
+  prop: string;
+  date: string;
+  /** "OTA Collected" payments still waiting for the booking site's payout, per channel. */
+  ota: Record<string, { label: string; total: number; old: number; stays: number; oldest: string | null }>;
+  /** Cash / PromptPay guests still owe at the desk. */
+  desk: { total: number; stays: number };
+};
+
+/** Money the hostel is still waiting for: OTA payouts and guests' unpaid balances (stays already started). */
+export function pmsReceivables(prop = "sathorn"): Promise<PmsResult<PmsReceivables>> {
+  return call<PmsReceivables>(`/api/workos/receivables?prop=${encodeURIComponent(prop)}`);
+}

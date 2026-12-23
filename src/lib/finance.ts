@@ -1,0 +1,239 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadShopKpi } from "@/lib/shop-kpi";
+import { loadMonthReport } from "@/lib/report-load";
+import { daysInMonth } from "@/lib/report";
+import { addDays, bangkokToday } from "@/lib/types";
+import type { ResolvedRange } from "@/lib/range";
+import { hostelsFor } from "@/lib/hostel-revenue";
+import { pmsReceivables } from "@/lib/pms";
+
+/**
+ * Everything the Finance tab shows, for one date range and shop ("all" or a
+ * branch slug). Built from the figures the rest of the app already uses, so
+ * the numbers here match the Shop dashboard and the Monthly report:
+ *
+ *   Profit    sales and gross profit (Silom / staff logs, OTA commission off),
+ *             minus day-to-day expenses, minus the month's salaries, rent and
+ *             utilities spread evenly over its days (the Monthly report's
+ *             figures, so a part of a month gets its share).
+ *   Expenses  the same costs, by category and by shop, per day.
+ *   Cash      the bank account(s) from the uploaded statements, takings by
+ *             payment type, the staff's money-bag logs and the currency desk.
+ *   Pending   hostel money not received yet, from the PMS: OTA payouts and
+ *             guests' unpaid balances.
+ */
+
+export type OverheadLine = { label: string; amount: number; note?: string };
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Every "YYYY-MM" the range touches, with how many of its days are in the range. */
+function monthsIn(from: string, to: string) {
+  const out: { month: string; days: number; daysInMonth: number }[] = [];
+  let d = from.slice(0, 7) + "-01";
+  while (d <= to) {
+    const month = d.slice(0, 7);
+    const dim = daysInMonth(month);
+    const start = from > d ? from : d;
+    const endOfMonth = `${month}-${String(dim).padStart(2, "0")}`;
+    const end = to < endOfMonth ? to : endOfMonth;
+    const days = Math.round((Date.parse(end) - Date.parse(start)) / 864e5) + 1;
+    if (days > 0) out.push({ month, days, daysInMonth: dim });
+    d = addDays(endOfMonth, 1);
+  }
+  return out;
+}
+
+/** `admin` reads the bank, currency and money-bag tables: call this only after requireManager(). */
+export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClient, orgId: string, branch: string, range: ResolvedRange) {
+  const shopKpi = await loadShopKpi(supabase, branch, range);
+  const { kpi, branches } = shopKpi;
+  const scope = branches.filter((b) => branch === "all" || b.slug === branch);
+  const scopeNames = new Set(scope.map((b) => b.name));
+  const scopeIds = new Set(scope.map((b) => b.id));
+
+  // ------------------------------------------------ salaries, rent, utilities
+  // From the Monthly report of each month in the range, its share by days.
+  const months = monthsIn(range.from, range.to);
+  const reports = await Promise.all(months.map((m) => loadMonthReport(m.month).catch(() => null)));
+  let payroll = 0;
+  let fixed = 0;
+  let bistro = 0;
+  const fixedByCat = new Map<string, number>();
+  const missing: string[] = [];
+  /** Months whose salaries / rent were copied from the month before (not entered yet). */
+  const estimated: string[] = [];
+  months.forEach((m, i) => {
+    const rep = reports[i]?.report;
+    if (!rep) return;
+    const share = m.days / m.daysInMonth;
+    const pay = rep.payroll.filter((p) => branch === "all" || scopeNames.has(p.branchName)).reduce((s, p) => s + p.total, 0);
+    payroll += pay * share;
+    for (const f of rep.fixedCosts) {
+      if (branch !== "all" && !scopeIds.has(f.branchId)) continue;
+      fixed += f.amount * share;
+      fixedByCat.set(f.category, (fixedByCat.get(f.category) ?? 0) + f.amount * share);
+    }
+    if (branch === "all" || branch === "sathorn") bistro += rep.bistroCostsTotal * share;
+    if (pay === 0) missing.push(`salaries for ${rep.monthLabel}`);
+    if (rep.fixedCostsTotal === 0) missing.push(`rent & utilities for ${rep.monthLabel}`);
+    if (rep.payroll.some((p) => p.carried) || rep.fixedCosts.some((c) => c.carried)) {
+      estimated.push(rep.monthLabel);
+    }
+  });
+
+  // Salary advances are part of the salaries above (paid early from the till), not an extra cost.
+  const advancesInExpenses = kpi.expenseCats.find((c) => c.label === "Salary advances")?.value ?? 0;
+  const dayToDay = kpi.expenseTotal - advancesInExpenses;
+  const overheads = payroll + fixed + bistro;
+  const gross = kpi.haveProfit ? kpi.grossProfit : kpi.revenue - kpi.cost;
+  const net = gross - dayToDay - overheads;
+
+  const FIXED_LABEL: Record<string, string> = {
+    rent: "Rent",
+    electricity: "Electricity",
+    water: "Water",
+    internet: "Internet",
+    other: "Other fixed costs",
+  };
+  const overheadLines: OverheadLine[] = [
+    { label: "Salaries & incentives", amount: r2(payroll) },
+    ...[...fixedByCat.entries()].map(([c, v]) => ({ label: FIXED_LABEL[c] ?? c[0].toUpperCase() + c.slice(1), amount: r2(v) })),
+    ...(bistro > 0 ? [{ label: "Holy Bistro rent & electricity", amount: r2(bistro) }] : []),
+  ].filter((l) => l.amount > 0);
+
+  // ------------------------------------------------------------- cash & bank
+  const [{ data: accounts }, { data: txIn }, { data: fxRows }, { data: bagRows }] = await Promise.all([
+    admin.from("bank_accounts").select("id, label, bank_name, role, active").eq("org_id", orgId).eq("active", true),
+    admin
+      .from("bank_transactions")
+      .select("bank_account_id, direction, amount, category")
+      .eq("org_id", orgId)
+      .gte("txn_date", range.from)
+      .lte("txn_date", range.to)
+      .limit(5000),
+    admin
+      .from("currency_transactions")
+      .select("branch_id, currency_code, foreign_amount, total_thb, fee_thb, created_at")
+      .eq("org_id", orgId)
+      .gte("created_at", `${range.from}T00:00:00+07:00`)
+      .lte("created_at", `${range.to}T23:59:59+07:00`),
+    admin
+      .from("shop_sales_log")
+      .select("branch_id, sale_date, cash_counted, cash_in_bag")
+      .eq("org_id", orgId)
+      .gte("sale_date", range.from)
+      .lte("sale_date", range.to),
+  ]);
+  const bank = await Promise.all(
+    ((accounts ?? []) as any[]).map(async (a) => {
+      const { data: last } = await admin
+        .from("bank_transactions")
+        .select("balance_after, txn_date, txn_time")
+        .eq("bank_account_id", a.id)
+        .not("balance_after", "is", null)
+        .order("txn_date", { ascending: false })
+        .order("txn_time", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const tx = ((txIn ?? []) as any[]).filter((t) => t.bank_account_id === a.id);
+      const sum = (dir: string) => r2(tx.filter((t) => t.direction === dir).reduce((s, t) => s + (Number(t.amount) || 0), 0));
+      return {
+        id: a.id as string,
+        label: a.label as string,
+        bank: a.bank_name as string,
+        role: a.role as string,
+        balance: last ? Number(last.balance_after) : null,
+        asOf: (last?.txn_date as string | undefined) ?? null,
+        moneyIn: sum("in"),
+        moneyOut: sum("out"),
+        otaIn: r2(tx.filter((t) => t.direction === "in" && t.category === "ota_payout").reduce((s, t) => s + (Number(t.amount) || 0), 0)),
+      };
+    })
+  );
+
+  const fx = new Map<string, { code: string; foreign: number; thb: number; fees: number; count: number }>();
+  for (const r of (fxRows ?? []) as any[]) {
+    if (branch !== "all" && !scopeIds.has(r.branch_id)) continue;
+    const x = fx.get(r.currency_code) ?? { code: r.currency_code, foreign: 0, thb: 0, fees: 0, count: 0 };
+    x.foreign += Number(r.foreign_amount) || 0;
+    x.thb += Number(r.total_thb) || 0;
+    x.fees += Number(r.fee_thb) || 0;
+    x.count += 1;
+    fx.set(r.currency_code, x);
+  }
+  const bags = ((bagRows ?? []) as any[]).filter((r) => branch === "all" || scopeIds.has(r.branch_id));
+  const bagged = bags.filter((r) => r.cash_in_bag != null);
+  const moneyBag = {
+    days: bagged.length,
+    inBag: r2(bagged.reduce((s, r) => s + (Number(r.cash_in_bag) || 0), 0)),
+    coinsKept: r2(bagged.reduce((s, r) => s + Math.max(0, (Number(r.cash_counted) || 0) - (Number(r.cash_in_bag) || 0)), 0)),
+    logs: bags.length,
+  };
+
+  // ----------------------------------------------------------- pending (PMS)
+  const hostels = hostelsFor(branch);
+  const recv = await Promise.all(hostels.map(async (h) => ({ h, r: await pmsReceivables(h.prop) })));
+  const pending = recv.map(({ h, r }) =>
+    r.ok
+      ? {
+          name: h.name,
+          ok: true as const,
+          ota: Object.entries(r.ota)
+            .map(([key, o]) => ({ key, ...o }))
+            .sort((a, b) => b.total - a.total),
+          desk: r.desk,
+        }
+      : { name: h.name, ok: false as const, error: r.message }
+  );
+  const otaPending = pending.reduce((s, p) => s + (p.ok ? p.ota.reduce((t, o) => t + o.total, 0) : 0), 0);
+  const otaOld = pending.reduce((s, p) => s + (p.ok ? p.ota.reduce((t, o) => t + o.old, 0) : 0), 0);
+  const deskPending = pending.reduce((s, p) => s + (p.ok ? p.desk.total : 0), 0);
+
+  // ---------------------------------------------------------------- per day
+  // Salaries, rent and utilities spread evenly over the days, so the daily line is honest.
+  const overheadPerDay = months.length ? overheads / months.reduce((s, m) => s + m.days, 0) : 0;
+  const days = kpi.days.map((d) => {
+    const g = d.profit ?? d.revenue - d.cost;
+    const exp = d.expenses;
+    return { date: d.date, revenue: d.revenue, gross: g, expenses: exp + overheadPerDay, net: g - exp - overheadPerDay };
+  });
+
+  return {
+    kpi,
+    branches: scope,
+    today: bangkokToday(),
+    profit: {
+      revenue: kpi.revenue,
+      gross,
+      grossMargin: kpi.revenue ? gross / kpi.revenue : 0,
+      cogs: kpi.cost,
+      dayToDay,
+      overheads,
+      net,
+      netMargin: kpi.revenue ? net / kpi.revenue : 0,
+      hostel: kpi.hostel ?? null,
+    },
+    expenses: {
+      total: dayToDay + overheads,
+      dayToDay,
+      overheads,
+      overheadLines,
+      categories: kpi.expenseCats.filter((c) => c.label !== "Salary advances"),
+      advances: advancesInExpenses,
+      items: kpi.expenseItems,
+      missing,
+      estimated,
+    },
+    days,
+    cash: {
+      bank,
+      payments: kpi.payments,
+      moneyBag,
+      fx: [...fx.values()].sort((a, b) => b.thb - a.thb),
+    },
+    pending: { hostels: pending, otaPending: r2(otaPending), otaOld: r2(otaOld), deskPending: r2(deskPending) },
+  };
+}
+
+export type FinanceData = Awaited<ReturnType<typeof loadFinance>>;

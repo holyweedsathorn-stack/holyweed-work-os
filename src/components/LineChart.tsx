@@ -50,13 +50,15 @@ export function LineChart({
   const innerH = H - pad.t - pad.b;
   const allVals = series.flatMap((s) => s.data.map((d) => d.y));
   const maxV = Math.max(...allVals) * 1.12 || 1;
+  // Below zero only when some value is (a loss-making day): otherwise the axis starts at 0 as before.
+  const minV = Math.min(0, Math.min(...allVals) * 1.12);
   const n = series[0]?.data.length ?? 0;
   const xAt = (i: number) => pad.l + (n === 1 ? 0 : (innerW * i) / (n - 1));
-  const yAt = (v: number) => pad.t + innerH - (v / maxV) * innerH;
+  const yAt = (v: number) => pad.t + innerH - ((v - minV) / (maxV - minV)) * innerH;
 
   const gridN = 4;
   const gridLines = Array.from({ length: gridN + 1 }, (_, i) => {
-    const v = (maxV * i) / gridN;
+    const v = minV + ((maxV - minV) * i) / gridN;
     return { y: yAt(v), label: yfmt(v) };
   });
 
@@ -80,6 +82,8 @@ export function LineChart({
             </text>
           </g>
         ))}
+
+        {minV < 0 && <line x1={pad.l} x2={W - pad.r} y1={yAt(0)} y2={yAt(0)} stroke="var(--line-strong)" strokeWidth={1.2} />}
 
         {series.map((s, si) => {
           const pts = s.data.map((d, i) => [xAt(i), yAt(d.y)] as const);
