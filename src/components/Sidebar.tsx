@@ -39,12 +39,20 @@ const NAV_ITEMS: NavEntry[] = [
       { href: "/shop", label: "Shop dashboard", icon: "chart" },
       { href: "/hostel-dashboard", label: "Hostel dashboard", icon: "bed" },
       { href: "/stock", label: "Stock & shrinkage", icon: "scale" },
-      { href: "/cash-check", label: "Cash short/over", icon: "receipt" },
-      { href: "/reports", label: "Reports", icon: "report" },
-      { href: "/currency-log", label: "Currency Log", icon: "exchange" },
+    ],
+  },
+  {
+    // Every money page in one place: the Finance overview first, then the tools behind it.
+    group: "Finance",
+    icon: "wallet",
+    items: [
+      { href: "/finance", label: "Finance overview", icon: "wallet" },
       { href: "/expenses", label: "Expenses", icon: "receipt" },
+      { href: "/reconciliation", label: "Bank reconciliation", icon: "scale" },
+      { href: "/cash-check", label: "Cash short/over", icon: "receipt" },
+      { href: "/currency-log", label: "Currency Log", icon: "exchange" },
       { href: "/import", label: "Import sales", icon: "upload" },
-      { href: "/reconciliation", label: "Reconciliation", icon: "scale" },
+      { href: "/reports", label: "Reports", icon: "report" },
     ],
   },
   {
