@@ -262,7 +262,11 @@ const fmtNum = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits:
  * staff copied from the Silom report, else Silom's own figure for that day
  * once it has synced; the line is left out if neither exists yet.
  */
-export async function getLineReport(saleDate: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+export type LinePhoto = { name: string; url: string };
+
+export async function getLineReport(
+  saleDate: string
+): Promise<{ ok: true; text: string; photos: LinePhoto[] } | { ok: false; error: string }> {
   const guard = await requireEmployee("clock.getLineReport", { silent: true });
   if (!guard.ok) return { ok: false, error: guard.error };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return { ok: false, error: "Pick the date." };
@@ -274,7 +278,7 @@ export async function getLineReport(saleDate: string): Promise<{ ok: true; text:
   const [{ data: log }, { data: expenses }, { data: snap }, { data: daily }, { data: branch }, { data: bistro }] = await Promise.all([
     admin
       .from("shop_sales_log")
-      .select("cash, card, promptpay, delivery, hostel_ota, hostel_walkin_cash, hostel_walkin_card, hostel_walkin_promptpay, cash_in_bag, profit")
+      .select("cash, card, promptpay, delivery, hostel_ota, hostel_walkin_cash, hostel_walkin_card, hostel_walkin_promptpay, cash_in_bag, profit, report_photo_path, cash_photo_path")
       .eq("branch_id", branchId)
       .eq("sale_date", saleDate)
       .maybeSingle(),
@@ -332,5 +336,16 @@ export async function getLineReport(saleDate: string): Promise<{ ok: true; text:
   const ex = (expenses ?? []) as { amount: number; description: string | null; category: string | null }[];
   const what = (e: (typeof ex)[number]) => e.description?.trim() || e.category || "";
   lines.push(ex.length === 0 ? "Expenses : 0" : `Expenses : ${ex.map((e) => `${fmtNum(n(e.amount))} (${what(e)})`).join(" + ")}`);
-  return { ok: true, text: lines.join("\n") };
+  // The day's two photos, as short-lived links, so they can go to LINE with the text.
+  const [d2, m2] = [d, m];
+  const photos: LinePhoto[] = [];
+  for (const [path, label] of [
+    [log.report_photo_path, "silom-report"],
+    [log.cash_photo_path, "cash"],
+  ] as [string | null, string][]) {
+    if (!path) continue;
+    const { data: signed } = await admin.storage.from(SHOP_SALES_BUCKET).createSignedUrl(path, 60 * 60);
+    if (signed?.signedUrl) photos.push({ name: `${label}-${d2}-${m2}.jpg`, url: signed.signedUrl });
+  }
+  return { ok: true, text: lines.join("\n"), photos };
 }
