@@ -68,7 +68,12 @@ export default async function FinancePage({
     <>
       <Topbar title="Finance" sub={`${shopNames} · ${fmtDate(range.from)} → ${fmtDate(range.to)}`} branch={branch} />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
-        <nav className="flex gap-1.5 mb-4 overflow-x-auto no-print" aria-label="Finance sections">
+        {/* Tabs and dates stay pinned at the top while the page scrolls. */}
+        <div
+          className="sticky -top-6 z-20 -mx-4 md:-mx-7 px-4 md:px-7 pt-3 -mt-6 pb-0.5 mb-3 no-print max-sm:[&_.flex-wrap]:flex-nowrap max-sm:[&_.flex-wrap]:overflow-x-auto max-sm:[&_.flex-wrap>*]:shrink-0 max-sm:[&_.flex-wrap>*]:whitespace-nowrap"
+          style={{ background: "var(--bg)", borderBottom: "1px solid var(--line)" }}
+        >
+        <nav className="flex gap-1.5 mb-3 overflow-x-auto" aria-label="Finance sections">
           {TABS.map((t) => {
             const active = t.id === tab;
             return (
@@ -89,6 +94,7 @@ export default async function FinancePage({
         </nav>
 
         <DateRangePicker preset={range.preset} from={range.from} to={range.to} />
+        </div>
 
         {tab === "overview" && <Overview f={f} hrefFor={hrefFor} />}
         {tab === "profit" && <ProfitTab f={f} />}
@@ -109,16 +115,17 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
   const cashTaken = f.cash.payments.find((x) => x.label === "Cash")?.value ?? 0;
   const electronic = f.cash.payments.filter((x) => x.label !== "Cash").reduce((s, x) => s + x.value, 0);
   return (
-    <div className="grid gap-3.5 grid-cols-1 lg:grid-cols-2">
+    <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+      <SalesMixCard f={f} />
       <BigCard
         color="var(--good)"
         title="Profit"
         value={money(p.net)}
-        valueLabel={`Net profit (${pct(p.netMargin)} of sales), after expenses, salaries, rent & utilities`}
+        valueLabel={`Net, ${pct(p.netMargin)} of sales, after all costs`}
         lines={[
-          ["Sales", fmtTHB(p.revenue)],
+          ["Silom sales", fmtTHB(p.revenue)],
           ["Gross profit", `${fmtTHB(p.gross)} (${pct(p.grossMargin)})`],
-          ...(p.hostel && p.hostel.comm > 0 ? ([["OTA commission taken off", fmtTHB(p.hostel.comm)]] as [string, string][]) : []),
+          ...(p.hostel && p.hostel.comm > 0 ? ([["OTA commission", fmtTHB(p.hostel.comm)]] as [string, string][]) : []),
         ]}
         href={hrefFor("profit")}
         cta="Full profit & loss"
@@ -129,14 +136,14 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
         value={fmtTHB(f.expenses.total)}
         valueLabel={`All costs (${p.revenue ? pct(f.expenses.total / p.revenue) : "—"} of sales)`}
         lines={[
-          ["Day-to-day (shops & management)", fmtTHB(f.expenses.dayToDay)],
+          ["Day-to-day", fmtTHB(f.expenses.dayToDay)],
           ["Salaries, rent & utilities", fmtTHB(f.expenses.overheads)],
         ]}
         warn={
           f.expenses.missing.length
             ? `Not entered yet: ${f.expenses.missing.join(", ")}`
             : f.expenses.estimated.length
-              ? `${f.expenses.estimated.join(", ")}: salaries / rent copied from the month before until they're entered.`
+              ? `${f.expenses.estimated.join(", ")} salaries / rent copied from last month.`
               : null
         }
         href={hrefFor("expenses")}
@@ -148,15 +155,15 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
         value={f.cash.bank.length ? fmtTHB(bankTotal) : "—"}
         valueLabel={
           f.cash.bank.length
-            ? `In the bank, per the last statement uploaded${oldestBank ? ` (${fmtDate(oldestBank)})` : ""}`
+            ? `In the bank${oldestBank ? `, statement of ${fmtDate(oldestBank)}` : ""}`
             : "No bank statement uploaded yet"
         }
         lines={[
-          ["Cash taken at the tills", fmtTHB(cashTaken)],
-          ["Card, transfer & delivery (to the bank)", fmtTHB(electronic)],
-          ...(f.cash.moneyBag.days ? ([["Put in money bags (staff logs)", fmtTHB(f.cash.moneyBag.inBag)]] as [string, string][]) : []),
+          ["Cash at the tills", fmtTHB(cashTaken)],
+          ["Card, transfer & delivery", fmtTHB(electronic)],
+          ...(f.cash.moneyBag.days ? ([["Money bags", fmtTHB(f.cash.moneyBag.inBag)]] as [string, string][]) : []),
         ]}
-        warn={oldestBank && oldestBank < addDaysIso(f.today, -10) ? "The bank balance is out of date: upload the latest statement on Bank reconciliation." : null}
+        warn={oldestBank && oldestBank < addDaysIso(f.today, -10) ? "Out of date: upload the latest statement." : null}
         href={hrefFor("cash")}
         cta="Cash & bank details"
       />
@@ -164,14 +171,14 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
         color="var(--accent)"
         title="Pending money"
         value={fmtTHB(f.pending.otaPending + f.pending.deskPending)}
-        valueLabel="Hostel money earned but not received yet (from the PMS)"
+        valueLabel="Hostel money not received yet (PMS)"
         lines={[
-          ["Waiting for OTA payouts", fmtTHB(f.pending.otaPending)],
-          ["Guests still owe at the desk", fmtTHB(f.pending.deskPending)],
+          ["OTA payouts", fmtTHB(f.pending.otaPending)],
+          ["Owed at the desk", fmtTHB(f.pending.deskPending)],
         ]}
         warn={
           f.pending.otaOld > 0
-            ? `${fmtTHB(f.pending.otaOld)} has waited over 30 days: check the payouts were imported in the PMS.`
+            ? `${fmtTHB(f.pending.otaOld)} waiting over 30 days: check the payout imports.`
             : f.pending.hostels.some((h) => !h.ok)
               ? "Couldn't read the PMS for every hostel."
               : null
@@ -179,7 +186,7 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
         href={hrefFor("pending")}
         cta="See who owes what"
       />
-      <div className="card lg:col-span-2">
+      <div className="card sm:col-span-2 xl:col-span-4">
         <h3 className="font-display text-[15px] font-semibold mb-2">Finance tools</h3>
         <div className="flex flex-wrap gap-2">
           {[
@@ -226,31 +233,74 @@ function BigCard({
   cta: string;
 }) {
   return (
-    <Link href={href} className="card block" style={{ borderLeft: `3px solid ${color}` }}>
-      <div className="text-[12px] font-semibold uppercase tracking-wide" style={{ color }}>
+    <Link href={href} className="card block !p-3.5 flex flex-col" style={{ borderLeft: `3px solid ${color}` }}>
+      <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color }}>
         {title}
       </div>
-      <div className="num text-[30px] md:text-[34px] font-semibold mt-1" style={{ color }}>
+      <div className="num text-[22px] font-semibold leading-tight mt-0.5" style={{ color }}>
         {value}
       </div>
-      <div className="text-[12.5px] text-inkMuted">{valueLabel}</div>
-      <div className="mt-3 pt-3 flex flex-col gap-1.5" style={{ borderTop: "1px solid var(--line)" }}>
+      <div className="text-[11.5px] text-inkMuted leading-snug">{valueLabel}</div>
+      <div className="mt-2 pt-2 flex flex-col gap-1" style={{ borderTop: "1px solid var(--line)" }}>
         {lines.map(([k, v]) => (
-          <div key={k} className="flex justify-between gap-3 text-[13px]">
+          <div key={k} className="flex justify-between gap-2 text-[12px]">
             <span className="text-inkSecondary">{k}</span>
             <span className="num font-semibold">{v}</span>
           </div>
         ))}
       </div>
       {warn && (
-        <div className="text-[12px] mt-2.5" style={{ color: "var(--warning)" }}>
+        <div className="text-[11.5px] leading-snug mt-2" style={{ color: "var(--warning)" }}>
           ⚠ {warn}
         </div>
       )}
-      <div className="text-[12.5px] font-semibold mt-3" style={{ color: "var(--accent)" }}>
+      <div className="text-[12px] font-semibold mt-auto pt-2" style={{ color: "var(--accent)" }}>
         → {cta}
       </div>
     </Link>
+  );
+}
+
+function SalesMixCard({ f }: { f: FinanceData }) {
+  const m = f.salesMix;
+  const COLOR = { shop: "var(--good)", hostel: "var(--accent2)", bistro: "var(--warning)" } as const;
+  const max = Math.max(...m.rows.map((r) => r.amount), 1);
+  return (
+    <div className="card sm:col-span-2 xl:col-span-4" style={{ borderLeft: "3px solid var(--ink)" }}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+        <div>
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-inkSecondary">Total sales</div>
+          <div className="num text-[22px] font-semibold leading-tight mt-0.5">{fmtTHB(m.total)}</div>
+        </div>
+        <div className="text-[12px] text-inkMuted max-w-[460px]">
+          Shops and hostels from Silom; each hostel's rooms (from the PMS, by night stayed) are taken out of its shop.
+          Holy Bistro from the staff's daily log.
+        </div>
+      </div>
+      <div className="mt-3 pt-2" style={{ borderTop: "1px solid var(--line)" }}>
+        {m.rows.map((r) => (
+          <div key={r.key} className="grid items-center gap-x-3 py-1.5 grid-cols-[1fr_auto_52px] sm:grid-cols-[210px_1fr_auto_52px]">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium flex items-center gap-1.5">
+                <span className="w-[8px] h-[8px] rounded-full shrink-0" style={{ background: COLOR[r.kind] }} />
+                <span className="truncate">{r.label}</span>
+              </div>
+              {r.note && <div className="text-[11.5px] text-inkMuted ml-[14px]">{r.note}</div>}
+            </div>
+            <div className="hidden sm:block h-[8px] rounded-[4px] overflow-hidden" style={{ background: "var(--surface-2)" }}>
+              <div className="h-full rounded-[4px]" style={{ width: `${(r.amount / max) * 100}%`, background: COLOR[r.kind] }} />
+            </div>
+            <div className="num text-[13px] font-semibold text-right">{fmtTHB(r.amount)}</div>
+            <div className="num text-[12px] text-inkMuted text-right">{m.total ? pct(r.amount / m.total) : "—"}</div>
+          </div>
+        ))}
+      </div>
+      {m.hostelError && (
+        <div className="text-[12px] mt-2" style={{ color: "var(--warning)" }}>
+          ⚠ Couldn't read the PMS ({m.hostelError}), so hostel money is still inside its shop.
+        </div>
+      )}
+    </div>
   );
 }
 

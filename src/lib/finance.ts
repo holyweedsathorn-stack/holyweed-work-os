@@ -172,6 +172,49 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       : []),
   ].filter((l) => l.amount > 0);
 
+  // ------------------------------------------------------------ sales mix
+  // Hostel money is rung through its shop's Silom, so each shop's own sales
+  // are its Silom sales less its hostel's room revenue (from the PMS, by night
+  // stayed). Holy Bistro doesn't go through Silom: its staff log its sales.
+  const withBistro = branch === "all" || branch === "sathorn";
+  const { data: bistroRows2 } = withBistro
+    ? await admin
+        .from("bistro_sales_daily")
+        .select("sale_date, cash, promptpay, grab, line_man")
+        .eq("org_id", orgId)
+        .gte("sale_date", range.from)
+        .lte("sale_date", range.to)
+    : { data: [] as any[] };
+  const num = (v: unknown) => Number(v ?? 0) || 0;
+  const bistroSales = (bistroRows2 ?? []).reduce(
+    (s: number, r: any) => s + num(r.cash) + num(r.promptpay) + num(r.grab) + num(r.line_man),
+    0,
+  );
+  const rangeDays = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 864e5) + 1;
+  const loggedDays = Math.min(rangeDays, new Set((bistroRows2 ?? []).map((r: any) => r.sale_date)).size);
+  type MixRow = { key: string; label: string; amount: number; note?: string; kind: "shop" | "hostel" | "bistro" };
+  const mix: MixRow[] = [];
+  for (const b of kpi.branches) {
+    const hs = (kpi.hostel?.byHostel ?? []).filter((h) => h.branchSlug === b.slug);
+    const hostelRev = hs.reduce((t, h) => t + h.revenue, 0);
+    mix.push({ key: `shop-${b.slug}`, label: `${b.name} shop`, amount: r2(Math.max(0, b.revenue - hostelRev)), kind: "shop" });
+    for (const h of hs) mix.push({ key: `hostel-${h.branchSlug}`, label: h.name, amount: r2(h.revenue), kind: "hostel" });
+  }
+  if (withBistro) {
+    mix.push({
+      key: "bistro",
+      label: "Holy Bistro",
+      amount: r2(bistroSales),
+      kind: "bistro",
+      note: `${loggedDays} of ${rangeDays} days logged by staff`,
+    });
+  }
+  const salesMix = {
+    total: r2(mix.reduce((t, m) => t + m.amount, 0)),
+    rows: mix,
+    hostelError: kpi.hostel?.error ?? null,
+  };
+
   // ------------------------------------------------------------- cash & bank
   const [{ data: accounts }, { data: txIn }, { data: fxRows }, { data: bagRows }] = await Promise.all([
     admin.from("bank_accounts").select("id, label, bank_name, role, active").eq("org_id", orgId).eq("active", true),
@@ -273,6 +316,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     kpi,
     branches: scope,
     today: bangkokToday(),
+    salesMix,
     profit: {
       revenue: kpi.revenue,
       gross,
