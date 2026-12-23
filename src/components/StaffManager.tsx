@@ -152,6 +152,13 @@ function StaffForm({
               {branches.length > 1 && <option value="both">Both shops</option>}
             </select>
           </Field>
+          <Field label="Works for">
+            <select name="works_for" defaultValue={employee?.works_for ?? "shop"} className={inputClass} style={inputStyle}>
+              <option value="shop">Shop</option>
+              <option value="hostel">Hostel</option>
+              <option value="bistro">Holy Bistro</option>
+            </select>
+          </Field>
           <Field label="Phone (optional)">
             <input
               name="phone"
