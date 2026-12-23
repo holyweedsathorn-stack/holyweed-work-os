@@ -21,6 +21,8 @@ export type Employee = {
   active: boolean;
   /** Works at both shops: unrostered clock-ins use the nearest shop (migration 55). */
   works_both_shops?: boolean;
+  /** Which of the branch's businesses they work for; their salary counts there on Finance (migration 70). */
+  works_for?: "shop" | "hostel" | "bistro";
   /** @deprecated live status now comes from open time_entries */
   status?: "on" | "break" | "off";
   /** @deprecated unused since the time clock was added */

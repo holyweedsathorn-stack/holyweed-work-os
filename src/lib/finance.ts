@@ -356,8 +356,24 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     if (x.business) taggedExp.set(tagKey(x.shop, x.business), (taggedExp.get(tagKey(x.shop, x.business)) ?? 0) + x.amount);
   }
   const taggedFor = (shop: string, business: string) => taggedExp.get(tagKey(shop, business)) ?? 0;
+  // Each person's salary counts for the business they work for (Team page).
+  const { data: empRows } = await admin.from("employees").select("id, works_for").eq("org_id", orgId);
+  const worksFor = new Map(((empRows ?? []) as { id: string; works_for: string | null }[]).map((e) => [e.id, e.works_for ?? "shop"]));
   const payrollByBranch = new Map<string, number>();
-  for (const p of people.values()) payrollByBranch.set(p.branch, (payrollByBranch.get(p.branch) ?? 0) + p.total);
+  const payrollFor = new Map<string, number>(); // "branch|hostel" and "bistro"
+  const bistroStaff: string[] = [];
+  for (const [id, p] of people) {
+    const wf = worksFor.get(id) ?? "shop";
+    const hasHostel = (kpi.hostel?.byHostel ?? []).some((h) => kpi.branches.find((b) => b.slug === h.branchSlug)?.name === p.branch);
+    if (wf === "bistro" && withBistro) {
+      payrollFor.set("bistro", (payrollFor.get("bistro") ?? 0) + p.total);
+      bistroStaff.push(p.name);
+    } else if (wf === "hostel" && hasHostel) {
+      payrollFor.set(`${p.branch}|hostel`, (payrollFor.get(`${p.branch}|hostel`) ?? 0) + p.total);
+    } else {
+      payrollByBranch.set(p.branch, (payrollByBranch.get(p.branch) ?? 0) + p.total);
+    }
+  }
   const fixedByBranch = new Map<string, number>();
   for (const r of fixedRows.values()) fixedByBranch.set(r.branch, (fixedByBranch.get(r.branch) ?? 0) + r.share);
 
@@ -379,8 +395,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     // What's left untagged is paid by the shop.
     const dtd = Math.max(0, dtdAll - tagShop - tagHostel - tagBistro);
     const pay = payrollByBranch.get(b.name) ?? 0;
+    const hostelPay = payrollFor.get(`${b.name}|hostel`) ?? 0;
     const fix = fixedByBranch.get(b.name) ?? 0;
-    const branchCosts = dtd + tagShop + tagHostel + pay + fix;
+    const branchCosts = dtd + tagShop + tagHostel + pay + hostelPay + fix;
     allocated += branchCosts;
     const parts: { key: string; label: string; kind: "shop" | "hostel"; sales: number; gross: number; goods: number; goodsLabel: string }[] = [];
     // Silom's profit counts room money as profit (rooms have no stock cost) and
@@ -397,7 +414,10 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       // logged for one business; a hostel carries only what was logged for it.
       const w = u.kind === "shop" ? 1 : 0;
       const own = u.kind === "shop" ? tagShop : tagHostel;
-      const c = { own, dtd: dtd * w, pay: pay * w, fix: fix * w };
+      // Hostel staff (if any) are paid as the hostel's own; split between hostels of one branch by sales.
+      const hostels = parts.filter((x) => x.kind === "hostel");
+      const hostelShare = hostels.length > 1 ? u.sales / Math.max(1, hostels.reduce((t, x) => t + x.sales, 0)) : 1;
+      const c = { own, dtd: dtd * w, pay: u.kind === "hostel" ? hostelPay * hostelShare : pay * w, fix: fix * w };
       const costs = c.own + c.dtd + c.pay + c.fix;
       const net = u.gross - costs;
       units.push({
@@ -416,30 +436,35 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
           ...(u.kind === "shop"
             ? [
                 { label: "Other day-to-day expenses", value: neg(c.dtd), sub: `${b.name}'s expenses not logged for one business` },
-                { label: "Salaries & incentives", value: neg(c.pay), sub: `all of ${b.name}'s staff` },
+                { label: "Salaries & incentives", value: neg(c.pay), sub: `${b.name}'s shop staff (Team page: works for Shop)` },
                 { label: "Rent & utilities", value: neg(c.fix), sub: `${b.name}'s, from the Monthly report` },
               ]
-            : [{ label: "Salaries, rent & utilities", value: fmtTHB(0), sub: `paid by ${b.name} shop` }]),
+            : [
+                ...(c.pay > 0 ? [{ label: "Hostel staff salaries", value: neg(c.pay), sub: "team members set to work for the hostel" }] : []),
+                { label: c.pay > 0 ? "Rent & utilities" : "Salaries, rent & utilities", value: fmtTHB(0), sub: `paid by ${b.name} shop` },
+              ]),
           { label: "Net profit", value: net < 0 ? neg(-net) : fmtTHB(net), sub: u.sales ? `${((net / u.sales) * 100).toFixed(1)}% of sales` : undefined },
         ],
       });
     }
   }
   if (withBistro) {
-    allocated += bistro + bistroOwnExp;
-    const bNet = bistroSales - bistro - bistroOwnExp;
+    const bistroPay = payrollFor.get("bistro") ?? 0;
+    allocated += bistro + bistroOwnExp + bistroPay;
+    const bNet = bistroSales - bistro - bistroOwnExp - bistroPay;
     units.push({
       key: "bistro",
       label: "Holy Bistro",
       kind: "bistro",
       sales: r2(bistroSales),
       gross: r2(bistroSales),
-      costs: r2(bistro + bistroOwnExp),
+      costs: r2(bistro + bistroOwnExp + bistroPay),
       net: r2(bNet),
       facts: [
         { label: "Sales", value: fmtTHB(bistroSales), sub: `${loggedDays} of ${rangeDays} days logged by staff` },
         { label: "Cost of food & drinks", value: "not recorded", sub: "so gross profit = sales" },
         { label: "Expenses logged for the bistro", value: neg(bistroOwnExp) },
+        { label: "Staff salaries", value: neg(bistroPay), sub: bistroStaff.length ? bistroStaff.join(", ") : "no team member set to Holy Bistro" },
         { label: "Rent & electricity", value: neg(bistro), sub: "Holy Bistro's own, from the Monthly report" },
         { label: "Net profit", value: bNet < 0 ? neg(-bNet) : fmtTHB(bNet) },
       ],

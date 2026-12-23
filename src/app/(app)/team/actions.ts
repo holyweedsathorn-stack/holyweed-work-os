@@ -102,6 +102,7 @@ export async function createStaff(formData: FormData): Promise<InviteResult> {
       role_title: roleTitle,
       phone,
       active: true,
+      works_for: worksFor(formData),
     })
     .select()
     .single();
@@ -193,6 +194,12 @@ export async function invitePartner(formData: FormData): Promise<InviteResult> {
   return res;
 }
 
+/** The business someone works for (shop, hostel or bistro); shop if not given. */
+function worksFor(formData: FormData): "shop" | "hostel" | "bistro" {
+  const v = String(formData.get("works_for") || "shop");
+  return v === "hostel" || v === "bistro" ? v : "shop";
+}
+
 export async function updateStaff(formData: FormData): Promise<Result> {
   const guard = await requireManager("team.updateStaff", "Only owners and managers can manage staff.");
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -223,6 +230,7 @@ export async function updateStaff(formData: FormData): Promise<Result> {
       branch_id: shop.branchId,
       works_both_shops: shop.both,
       phone,
+      works_for: worksFor(formData),
     })
     .eq("id", id);
 
