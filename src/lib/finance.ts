@@ -1,3 +1,4 @@
+import { fmtDate } from "@/lib/dates";
 import { fmtTHB } from "@/lib/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadShopKpi } from "@/lib/shop-kpi";
@@ -192,21 +193,110 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   );
   const rangeDays = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 864e5) + 1;
   const loggedDays = Math.min(rangeDays, new Set((bistroRows2 ?? []).map((r: any) => r.sale_date)).size);
-  type MixRow = { key: string; label: string; amount: number; note?: string; kind: "shop" | "hostel" | "bistro" };
+  type MixFact = { label: string; value: string; sub?: string };
+  type MixRow = {
+    key: string;
+    label: string;
+    amount: number;
+    note?: string;
+    kind: "shop" | "hostel" | "bistro";
+    facts: MixFact[];
+    href: string;
+    hrefLabel: string;
+  };
+  const money = (v: number) => (v < 0 ? `−${fmtTHB(-v)}` : fmtTHB(v));
+  const share = (part: number, whole: number) => (whole > 0 ? ` · ${((part / whole) * 100).toFixed(0)}%` : "");
   const mix: MixRow[] = [];
   for (const b of kpi.branches) {
     const hs = (kpi.hostel?.byHostel ?? []).filter((h) => h.branchSlug === b.slug);
     const hostelRev = hs.reduce((t, h) => t + h.revenue, 0);
-    mix.push({ key: `shop-${b.slug}`, label: `${b.name} shop`, amount: r2(Math.max(0, b.revenue - hostelRev)), kind: "shop" });
-    for (const h of hs) mix.push({ key: `hostel-${h.branchSlug}`, label: h.name, amount: r2(h.revenue), kind: "hostel" });
+    const shopOnly = Math.max(0, b.revenue - hostelRev);
+    const daysSold = [...shopKpi.bySlugDate.entries()].filter(([, v]) => (v[b.slug] ?? 0) > 0);
+    const best = daysSold.sort((x, y) => (y[1][b.slug] ?? 0) - (x[1][b.slug] ?? 0))[0];
+    const change = b.prevRevenue > 0 ? ((b.revenue - b.prevRevenue) / b.prevRevenue) * 100 : null;
+    const facts: MixFact[] = [
+      { label: "Silom sales", value: fmtTHB(b.revenue), sub: "everything rung through this shop's till" },
+      ...(hostelRev > 0 ? [{ label: "Less hostel rooms", value: money(-hostelRev), sub: hs.map((h) => h.name).join(", ") }] : []),
+      { label: "Shop's own sales", value: fmtTHB(shopOnly) },
+      { label: "Bills", value: b.bills.toLocaleString("en-US"), sub: b.bills ? `average bill ${fmtTHB(b.revenue / b.bills)}` : undefined },
+      {
+        label: "Average per day",
+        value: fmtTHB(daysSold.length ? b.revenue / daysSold.length : 0),
+        sub: `${daysSold.length} days with sales`,
+      },
+      ...(best ? [{ label: "Best day", value: fmtTHB(best[1][b.slug] ?? 0), sub: fmtDate(best[0]) }] : []),
+      ...(change != null
+        ? [{ label: "vs the period before", value: `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}%`, sub: `was ${fmtTHB(b.prevRevenue)}` }]
+        : []),
+      ...(b.pay
+        ? ([
+            ["cash", b.pay.cash],
+            ["card", b.pay.card],
+            ["PromptPay / transfer", b.pay.promptpay],
+            ["delivery apps", b.pay.delivery],
+          ] as [string, number][])
+            .filter(([, v]) => v > 0)
+            .map(([l, v]) => ({ label: `Paid by ${l}`, value: fmtTHB(v), sub: share(v, b.revenue).slice(3) + " of Silom sales" }))
+        : []),
+    ];
+    mix.push({
+      key: `shop-${b.slug}`,
+      label: `${b.name} shop`,
+      amount: r2(shopOnly),
+      kind: "shop",
+      facts,
+      href: `/shop?branch=${b.slug}`,
+      hrefLabel: "Shop dashboard",
+    });
+    for (const h of hs) {
+      mix.push({
+        key: `hostel-${h.branchSlug}`,
+        label: h.name,
+        amount: r2(h.revenue),
+        kind: "hostel",
+        facts: [
+          { label: "Room revenue", value: fmtTHB(h.revenue), sub: "rooms, extras less discounts, by night stayed" },
+          { label: "Nights sold", value: h.nights.toLocaleString("en-US") },
+          { label: "Average per night", value: fmtTHB(h.nights ? h.revenue / h.nights : 0) },
+          { label: "OTA commission", value: money(-h.comm), sub: h.revenue ? `${((h.comm / h.revenue) * 100).toFixed(1)}% of room revenue` : undefined },
+          { label: "After commission", value: fmtTHB(h.net) },
+        ],
+        href: `/hostel-dashboard?branch=${h.branchSlug}`,
+        hrefLabel: "Hostel dashboard",
+      });
+    }
   }
   if (withBistro) {
+    const sum = (k: string) => (bistroRows2 ?? []).reduce((t: number, r: any) => t + num(r[k]), 0);
+    const logged = new Set((bistroRows2 ?? []).map((r: any) => r.sale_date as string));
+    const notLogged: string[] = [];
+    for (let d = range.from; d <= range.to && d < bangkokToday(); d = addDays(d, 1)) if (!logged.has(d)) notLogged.push(d);
     mix.push({
       key: "bistro",
       label: "Holy Bistro",
       amount: r2(bistroSales),
       kind: "bistro",
       note: `${loggedDays} of ${rangeDays} days logged by staff`,
+      facts: [
+        ...([
+          ["Cash", "cash"],
+          ["PromptPay", "promptpay"],
+          ["Grab", "grab"],
+          ["LINE MAN", "line_man"],
+        ] as [string, string][]).map(([l, k]) => ({ label: l, value: fmtTHB(sum(k)), sub: share(sum(k), bistroSales).slice(3) || undefined })),
+        { label: "Average per logged day", value: fmtTHB(loggedDays ? bistroSales / loggedDays : 0) },
+        ...(notLogged.length
+          ? [
+              {
+                label: "Days not logged",
+                value: String(notLogged.length),
+                sub: notLogged.length > 6 ? `latest: ${notLogged.slice(-6).map(fmtDate).join(", ")}` : notLogged.map(fmtDate).join(", "),
+              },
+            ]
+          : []),
+      ],
+      href: "/reconciliation",
+      hrefLabel: "Bank reconciliation",
     });
   }
   const salesMix = {

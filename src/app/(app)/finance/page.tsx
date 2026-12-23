@@ -277,22 +277,42 @@ function SalesMixCard({ f }: { f: FinanceData }) {
           Holy Bistro from the staff's daily log.
         </div>
       </div>
-      <div className="mt-3 pt-2" style={{ borderTop: "1px solid var(--line)" }}>
+      <div className="text-[11.5px] text-inkMuted mt-2">Tap a line to see its details.</div>
+      <div className="mt-1">
         {m.rows.map((r) => (
-          <div key={r.key} className="grid items-center gap-x-3 py-1.5 grid-cols-[1fr_auto_52px] sm:grid-cols-[210px_1fr_auto_52px]">
-            <div className="min-w-0">
-              <div className="text-[13px] font-medium flex items-center gap-1.5">
-                <span className="w-[8px] h-[8px] rounded-full shrink-0" style={{ background: COLOR[r.kind] }} />
-                <span className="truncate">{r.label}</span>
+          <details key={r.key} className="group" style={{ borderTop: "1px solid var(--line)" }}>
+            <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden grid items-center gap-x-3 py-1.5 grid-cols-[1fr_auto_52px] sm:grid-cols-[230px_1fr_auto_52px]">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium flex items-center gap-1.5">
+                  <span className="text-inkMuted text-[9px] transition-transform group-open:rotate-90">▶</span>
+                  <span className="w-[8px] h-[8px] rounded-full shrink-0" style={{ background: COLOR[r.kind] }} />
+                  <span className="truncate">{r.label}</span>
+                </div>
+                {r.note && <div className="text-[11.5px] text-inkMuted ml-[27px]">{r.note}</div>}
               </div>
-              {r.note && <div className="text-[11.5px] text-inkMuted ml-[14px]">{r.note}</div>}
+              <div className="hidden sm:block h-[8px] rounded-[4px] overflow-hidden" style={{ background: "var(--surface-2)" }}>
+                <div className="h-full rounded-[4px]" style={{ width: `${(r.amount / max) * 100}%`, background: COLOR[r.kind] }} />
+              </div>
+              <div className="num text-[13px] font-semibold text-right">{fmtTHB(r.amount)}</div>
+              <div className="num text-[12px] text-inkMuted text-right">{m.total ? pct(r.amount / m.total) : "—"}</div>
+            </summary>
+            <div className="mb-2.5 ml-[18px] rounded-[10px] px-3 py-2" style={{ background: "var(--surface-2)" }}>
+              <div className="grid gap-x-6 grid-cols-1 md:grid-cols-2">
+                {r.facts.map((x) => (
+                  <div key={x.label} className="flex justify-between gap-3 py-1.5" style={{ borderBottom: "1px solid var(--line)" }}>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px]">{x.label}</div>
+                      {x.sub && <div className="text-[11.5px] text-inkMuted">{x.sub}</div>}
+                    </div>
+                    <div className="num text-[12.5px] font-semibold whitespace-nowrap">{x.value}</div>
+                  </div>
+                ))}
+              </div>
+              <Link href={r.href} className="inline-block text-[12px] font-semibold mt-2" style={{ color: "var(--accent)" }}>
+                → {r.hrefLabel}
+              </Link>
             </div>
-            <div className="hidden sm:block h-[8px] rounded-[4px] overflow-hidden" style={{ background: "var(--surface-2)" }}>
-              <div className="h-full rounded-[4px]" style={{ width: `${(r.amount / max) * 100}%`, background: COLOR[r.kind] }} />
-            </div>
-            <div className="num text-[13px] font-semibold text-right">{fmtTHB(r.amount)}</div>
-            <div className="num text-[12px] text-inkMuted text-right">{m.total ? pct(r.amount / m.total) : "—"}</div>
-          </div>
+          </details>
         ))}
       </div>
       {m.hostelError && (

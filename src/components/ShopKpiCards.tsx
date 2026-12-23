@@ -15,6 +15,8 @@ export type KpiBranch = {
   profit: number | null;
   bills: number;
   expenses: number;
+  /** How this shop's customers paid. */
+  pay?: { cash: number; card: number; promptpay: number; delivery: number };
 };
 
 export type KpiDay = {
@@ -68,7 +70,7 @@ export type KpiData = {
     nights: number;
     error: string | null;
     /** Each hostel's room revenue, with the shop its money is rung through. */
-    byHostel?: { name: string; branchSlug: string; revenue: number }[];
+    byHostel?: { name: string; branchSlug: string; revenue: number; comm: number; net: number; nights: number }[];
   } | null;
 };
 
