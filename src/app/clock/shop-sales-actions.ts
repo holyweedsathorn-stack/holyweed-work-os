@@ -233,7 +233,7 @@ export async function getMyShopSales(): Promise<
     branchName: (branch?.name as string) ?? "",
     recent: (data ?? []).map((r) => ({
       saleDate: r.sale_date as string,
-      total: Number(r.cash) + Number(r.card) + Number(r.promptpay) + Number(r.delivery) + Number(r.hostel_ota ?? 0),
+      total: Number(r.cash) + Number(r.card) + Number(r.promptpay) + Number(r.delivery),
       cashDiff: Number(r.cash_counted) - Number(r.cash),
       cashInBag: r.cash_in_bag == null ? null : Number(r.cash_in_bag),
       coins: r.cash_in_bag == null ? null : Number(r.cash_counted) - Number(r.cash_in_bag),
@@ -308,11 +308,12 @@ export async function getLineReport(saleDate: string): Promise<{ ok: true; text:
   const profit = log.profit != null ? n(log.profit) : snap?.profit != null ? n(snap.profit) : daily?.profit != null ? n(daily.profit) : null;
   const [y, m, d] = saleDate.split("-");
 
-  const total = cash + card + transfer + delivery + ota + grab + lineMan;
+  // Hostel OTA is listed for reference, not counted in the total.
+  const total = cash + card + transfer + delivery + grab + lineMan;
   const lines = [`${d}/${m}/${y.slice(2)}`, "", `Total - ${fmtNum(total)}`, `Cash - ${fmtNum(cash)}`, `Credit Card - ${fmtNum(card)}`];
   if (transfer > 0) lines.push(`Transfer - ${fmtNum(transfer)}`);
   if (delivery > 0) lines.push(`Delivery - ${fmtNum(delivery)}`);
-  if (ota > 0) lines.push(`Hostel OTA - ${fmtNum(ota)}`);
+  if (ota > 0) lines.push(`Hostel OTA - ${fmtNum(ota)} (not in total)`);
   // Part of the cash / card / transfer above, not extra.
   const walkin = ([
     ["cash", n(log.hostel_walkin_cash)],

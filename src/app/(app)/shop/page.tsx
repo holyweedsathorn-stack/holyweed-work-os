@@ -81,7 +81,7 @@ export default async function ShopPage({
     const snap = latestSnapshotByBranch.get(l.branch_id);
     if (snap && bangkokDateOf(snap.captured_at) >= l.sale_date) continue;
     if (snap?.fromStaff) continue;
-    const total = ["cash_counted", "card", "promptpay", "delivery", "hostel_ota"].reduce((t, k) => t + (Number(l[k]) || 0), 0);
+    const total = ["cash_counted", "card", "promptpay", "delivery"].reduce((t, k) => t + (Number(l[k]) || 0), 0);
     latestSnapshotByBranch.set(l.branch_id, {
       branch_id: l.branch_id,
       captured_at: l.created_at,
