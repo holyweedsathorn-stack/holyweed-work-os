@@ -146,8 +146,7 @@ export function ShopSalesForm({
     const v = Number((vals[k] ?? "").replace(/[,\s฿]/g, ""));
     return Number.isFinite(v) && v > 0 ? v : 0;
   };
-  // Hostel OTA is recorded for reference only: it is not part of the day's sales.
-  const silomTotal = num("cash") + num("card") + num("promptpay") + num("delivery");
+  const silomTotal = num("cash") + num("card") + num("promptpay") + num("delivery") + num("hostel_ota");
   const has = (k: string) => (vals[k] ?? "").trim() !== "";
   const walkinTotal = num("hostel_walkin_cash") + num("hostel_walkin_card") + num("hostel_walkin_promptpay");
   const drawerDiff = num("cash_counted") - num("cash");
@@ -281,7 +280,7 @@ export function ShopSalesForm({
             <Amount name="delivery" label="Delivery (Silom)" />
           </div>
 
-          <Amount name="hostel_ota" label="Hostel OTA (Silom)" hint="Only if the Silom report has a Hostel OTA line. Recorded only: not added to the sales total." />
+          <Amount name="hostel_ota" label="Hostel OTA (Silom)" hint="Only if the Silom report has a Hostel OTA line." />
 
           {/* Most days have no walk-in guests, so this stays closed until tapped. */}
           <details className="group rounded-[10px] px-3 py-2" style={{ border: "1px solid var(--line)" }}>
@@ -323,15 +322,9 @@ export function ShopSalesForm({
           {(silomTotal > 0 || has("cash_counted")) && (
             <div className="rounded-[9px] px-3 py-2.5 text-[12.5px] grid gap-1" style={{ background: "var(--surface-2)" }}>
               <div className="flex justify-between">
-                <span className="text-inkMuted">Sales total</span>
+                <span className="text-inkMuted">Silom total</span>
                 <span className="font-semibold">{baht(silomTotal)}</span>
               </div>
-              {num("hostel_ota") > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-inkMuted">Hostel OTA (not in the total)</span>
-                  <span className="font-semibold">{baht(num("hostel_ota"))}</span>
-                </div>
-              )}
               {walkinTotal > 0 && (
                 <div className="flex justify-between">
                   <span className="text-inkMuted">of which hostel walk-ins</span>
