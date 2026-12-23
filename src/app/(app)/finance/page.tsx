@@ -339,7 +339,7 @@ function ByBusinessCard({ f }: { f: FinanceData }) {
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold">Profit by business</h3>
       <p className="text-[11.5px] text-inkMuted mb-2">
-        Each branch's expenses, salaries, rent and utilities are shared between its shop and hostel by their sales.
+        Each shop pays its branch's salaries, rent and utilities; a hostel carries its OTA commission and the expenses logged for it.
         Tap a line to see how.
       </p>
       <div className={`${cols} text-[11px] font-semibold uppercase tracking-wide text-inkMuted py-1`}>
