@@ -335,7 +335,7 @@ function ProfitTab({ f }: { f: FinanceData }) {
     ...(p.hostel && p.hostel.comm > 0 ? ([["OTA commission (hostel)", -p.hostel.comm, "included in cost of goods"]] as [string, number, string][]) : []),
     ["Gross profit", p.gross],
     ["Day-to-day expenses", -f.expenses.dayToDay],
-    ["Salaries, rent & utilities", -f.expenses.overheads, "this period's share of each month"],
+    ["Salaries, rent & utilities", -f.expenses.overheads, "full month, as on the Monthly report"],
     ["Net profit", p.net],
   ];
   return (
@@ -349,7 +349,7 @@ function ProfitTab({ f }: { f: FinanceData }) {
       <div className="grid gap-3.5 grid-cols-1 lg:grid-cols-[3fr_2fr] items-start">
         <div className="card">
           <h3 className="font-display text-[15px] font-semibold">Profit per day</h3>
-          <p className="text-[12px] text-inkMuted mb-2">Net takes each day's share of salaries, rent and utilities.</p>
+          <p className="text-[12px] text-inkMuted mb-2">Net spreads the month's salaries, rent and utilities evenly over the days shown.</p>
           <Legend items={[["Gross profit", "var(--good)"], ["Net profit", "var(--accent2)"]]} />
           <LineChart
             area
@@ -423,7 +423,7 @@ function ExpensesTab({ f }: { f: FinanceData }) {
       <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4 mb-3.5">
         <Kpi label="All costs" value={fmtTHB(e.total)} color="var(--warning)" />
         <Kpi label="Day-to-day" value={fmtTHB(e.dayToDay)} sub="logged by staff & management" />
-        <Kpi label="Salaries, rent & utilities" value={fmtTHB(e.overheads)} sub="this period's share" />
+        <Kpi label="Salaries, rent & utilities" value={fmtTHB(e.overheads)} sub="full month, as on the Monthly report" />
         <Kpi label="Average per day" value={fmtTHB(e.total / days)} />
       </div>
       {e.estimated.length > 0 && e.missing.length === 0 && (

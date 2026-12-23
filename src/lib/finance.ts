@@ -80,8 +80,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   months.forEach((m, i) => {
     const rep = reports[i]?.report;
     if (!rep) return;
-    const share = m.days / m.daysInMonth;
-    if (months.length === 1 && m.days < m.daysInMonth) partialNote = ` · ${m.days} of ${m.daysInMonth} days`;
+    // Salaries, rent and utilities count in full for every month the dates
+    // touch, as entered on the Monthly report (not split by days).
+    const share = 1;
     for (const p of rep.payroll) {
       if (branch !== "all" && !scopeNames.has(p.branchName)) continue;
       const cur = people.get(p.employeeId) ?? {
@@ -157,7 +158,6 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     .filter((p) => p.total > 0)
     .map((p) => ({
       label: p.name,
-      // The amount is this period's share; say the monthly salary it comes from.
       sub: [
         p.branch,
         `salary ${shareNote(p.fullBase, p.fullBase.length, partialNote)}`,
