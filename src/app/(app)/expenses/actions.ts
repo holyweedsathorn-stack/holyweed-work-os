@@ -10,6 +10,8 @@ import {
   rollupExpenseDays,
   rollupExpenseDaysAllBranches,
   type ExpenseLogCategory,
+  parseBusiness,
+  type ExpenseBusiness,
 } from "@/lib/expense-log";
 import { PAID_FROM, MANAGEMENT_MAX_DAYS_BACK, type PaidFrom } from "@/lib/management-expenses";
 
@@ -51,17 +53,21 @@ export async function logManagementExpense(formData: FormData): Promise<ExpenseA
   }
 
   const admin = createAdminClient();
-  const branchRaw = String(formData.get("branch") || "");
+  // "branchId|business" (shop, hostel or bistro), or "shared".
+  const [branchRaw, businessRaw] = String(formData.get("branch") || "").split("|");
   let branchId: string | null = null;
+  let business: ExpenseBusiness | null = null;
   if (branchRaw !== "shared") {
     const { data: branch } = await admin
       .from("branches")
-      .select("id")
+      .select("id, slug")
       .eq("id", branchRaw)
       .eq("org_id", guard.orgId)
       .maybeSingle();
-    if (!branch) return { ok: false, error: "Choose a shop, or Shared." };
+    if (!branch) return { ok: false, error: "Choose which business it was for, or Shared." };
     branchId = branch.id as string;
+    business = parseBusiness(businessRaw, branch.slug as string);
+    if (!business) return { ok: false, error: "Choose which business it was for, or Shared." };
   }
 
   const receipt = formData.get("receipt");
@@ -92,6 +98,7 @@ export async function logManagementExpense(formData: FormData): Promise<ExpenseA
     logged_by_name: (me?.full_name as string) || "Management",
     paid_from: paidFrom,
     source: "app",
+    business,
   });
   if (error) {
     await admin.storage.from(RECEIPT_BUCKET).remove([receiptPath]);

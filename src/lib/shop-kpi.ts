@@ -61,7 +61,7 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
       fetchAll<any>((from, to) =>
         supabase
           .from("expense_entries")
-          .select("id, branch_id, expense_date, category, amount, description, logged_by_name")
+          .select("id, branch_id, expense_date, category, amount, description, logged_by_name, business")
           .gte("expense_date", range.from)
           .lte("expense_date", range.to)
           .order("id")
@@ -257,6 +257,7 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
       description: (e.description ?? "") + (share ? " (this shop's share)" : ""),
       amount: (Number(e.amount) || 0) * (share ? shareOfShared : 1),
       by: e.logged_by_name ?? "",
+      business: e.business ?? null,
     });
   }
   for (const e of scopedExpenses as any[]) {

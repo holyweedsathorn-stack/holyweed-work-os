@@ -36,6 +36,8 @@ export type KpiExpenseItem = {
   description: string;
   amount: number;
   by: string;
+  /** Which of the branch's businesses it was for (shop, hostel, bistro), if logged. */
+  business?: string | null;
 };
 
 export type KpiData = {

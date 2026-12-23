@@ -10,6 +10,7 @@ import { resolveRange } from "@/lib/range";
 import { fmtTHB } from "@/lib/types";
 import { fmtDate } from "@/lib/dates";
 import { loadFinance, type FinanceData, type DetailLine } from "@/lib/finance";
+import { businessLabel } from "@/lib/expense-categories";
 
 export const dynamic = "force-dynamic";
 
@@ -465,7 +466,7 @@ function ExpensesTab({ f }: { f: FinanceData }) {
           .sort((a, b) => b.amount - a.amount)
           .map((x) => ({
             label: x.description || "—",
-            sub: `${x.date ? fmtDate(x.date) : "—"} · ${x.shop}${x.by ? ` · ${x.by}` : ""}`,
+            sub: `${x.date ? fmtDate(x.date) : "—"} · ${businessLabel(x.business, x.shop) ?? x.shop}${x.by ? ` · ${x.by}` : ""}`,
             amount: x.amount,
           })),
       })),
@@ -526,8 +527,8 @@ function ExpensesTab({ f }: { f: FinanceData }) {
             </Link>
           </div>
           <Table
-            head={["Date", "Shop", "Category", "What", "Amount"]}
-            rows={items.map((x) => ({ cells: [x.date ? fmtDate(x.date) : "—", x.shop, x.category, x.description || "—", fmtTHB(x.amount)] }))}
+            head={["Date", "Business", "Category", "What", "Amount"]}
+            rows={items.map((x) => ({ cells: [x.date ? fmtDate(x.date) : "—", businessLabel(x.business, x.shop) ?? x.shop, x.category, x.description || "—", fmtTHB(x.amount)] }))}
           />
         </div>
       </div>

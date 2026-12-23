@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { logExpense, type RecentExpense } from "@/app/clock/expense-actions";
-import { EXPENSE_CATEGORIES, expenseCategoryLabel } from "@/lib/expense-categories";
+import { EXPENSE_CATEGORIES, expenseCategoryLabel, businessesForBranch, businessLabel } from "@/lib/expense-categories";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import { requestLineShare } from "@/components/ShareToLine";
 
@@ -18,13 +18,17 @@ export function ExpenseForm({
   today,
   minDate,
   branchName,
+  branchSlug,
   recent,
 }: {
   today: string;
   minDate: string;
   branchName: string;
+  branchSlug: string;
   recent: RecentExpense[];
 }) {
+  const businesses = businessesForBranch(branchSlug, branchName);
+  const [business, setBusiness] = useState(businesses.length === 1 ? businesses[0].id : "");
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [open, setOpen] = useState(false);
@@ -42,6 +46,11 @@ export function ExpenseForm({
 
   function submit(formData: FormData) {
     setError(null);
+    if (!business) {
+      setError("Choose which business it was for.");
+      return;
+    }
+    formData.set("business", business);
     start(async () => {
       const original = formData.get("receipt");
       let file = original instanceof File && original.size > 0 ? original : null;
@@ -58,6 +67,7 @@ export function ExpenseForm({
         return;
       }
       reset();
+      setBusiness(businesses.length === 1 ? businesses[0].id : "");
       setOpen(false);
       requestLineShare({
         files: file ? [file] : [],
@@ -97,6 +107,31 @@ export function ExpenseForm({
 
       {open && (
         <form ref={formRef} action={submit} className="flex flex-col gap-3">
+          {businesses.length > 1 && (
+            <div className="text-[12px] font-semibold text-inkSecondary">
+              Which business is it for?
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {businesses.map((b) => {
+                  const on = b.id === business;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBusiness(b.id)}
+                      className="rounded-full border px-3 py-2 text-[13px] font-semibold"
+                      style={{
+                        borderColor: on ? "var(--accent)" : "var(--line-strong)",
+                        background: on ? "var(--accent-soft)" : "var(--surface)",
+                        color: on ? "var(--accent)" : "var(--ink-secondary)",
+                      }}
+                    >
+                      {b.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <label className="text-[12px] font-semibold text-inkSecondary">
             Category
             <select name="category" defaultValue="operating" className="w-full rounded-[9px] border px-3 text-[14px] mt-1.5" style={inputStyle}>
@@ -175,7 +210,7 @@ export function ExpenseForm({
               <div className="min-w-0">
                 <div className="font-semibold truncate">{r.description || expenseCategoryLabel(r.category)}</div>
                 <div className="text-[11.5px] text-inkMuted">
-                  {r.date} · {expenseCategoryLabel(r.category)} · {r.byName}
+                  {r.date} · {businessLabel(r.business, branchName) ?? "business not set"} · {expenseCategoryLabel(r.category)} · {r.byName}
                   {r.source === "sheet" ? " · from sheet" : r.onSheet ? "" : " · syncing to sheet…"}
                 </div>
               </div>
