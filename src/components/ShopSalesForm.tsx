@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { getLineReport, recordShopSales, type ShopSalesEntry } from "@/app/clock/shop-sales-actions";
+import { getLineReport, recordShopSales, type ShopSalesEntry, type LinePhoto } from "@/app/clock/shop-sales-actions";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import { SHOP_SALES_DAY_ROLLOVER_HOUR, SHOP_SALES_MAX_DAYS_BACK, SHOP_SALES_TOLERANCE } from "@/lib/shop-sales";
 
@@ -129,16 +129,51 @@ export function ShopSalesForm({
   const logged = new Map(recent.map((r) => [r.saleDate, r]));
   const days = Array.from({ length: SHOP_SALES_MAX_DAYS_BACK }, (_, i) => addDays(defaultDate, -i));
   const [open, setOpen] = useState(!logged.has(defaultDate));
-  const [report, setReport] = useState<{ date: string; text: string } | null>(null);
+  const [report, setReport] = useState<{ date: string; text: string; photos: LinePhoto[] } | null>(null);
+  // The photos, downloaded ahead so the phone's share sheet opens straight from the tap.
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
+  const [photosSent, setPhotosSent] = useState(false);
+  const [photosLoading, setPhotosLoading] = useState(false);
   const [reportErr, setReportErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   async function showReport(date: string) {
     setReportErr(null);
     setCopied(false);
+    setPhotoFiles([]);
+    setPhotosSent(false);
     const r = await getLineReport(date);
-    if (r.ok) setReport({ date, text: r.text });
-    else setReportErr(r.error);
+    if (!r.ok) {
+      setReportErr(r.error);
+      return;
+    }
+    setReport({ date, text: r.text, photos: r.photos });
+    setPhotosLoading(true);
+    const files = await Promise.all(
+      r.photos.map(async (p) => {
+        try {
+          const blob = await (await fetch(p.url)).blob();
+          return new File([blob], p.name, { type: blob.type || "image/jpeg" });
+        } catch {
+          return null;
+        }
+      })
+    );
+    setPhotoFiles(files.filter((f): f is File => !!f));
+    setPhotosLoading(false);
+  }
+
+  const canSharePhotos =
+    photoFiles.length > 0 && typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files: photoFiles });
+
+  async function sharePhotos() {
+    setReportErr(null);
+    try {
+      await navigator.share({ files: photoFiles });
+      setPhotosSent(true);
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") setReportErr("Couldn't open sharing. Press and hold each photo to save it, then send it in LINE.");
+    }
   }
   // Live figures while typing, for the summary above the photos.
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -226,6 +261,41 @@ export function ShopSalesForm({
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
+          {report.photos.length > 0 && (
+            <div className="mt-3">
+              <div className="text-[12px] font-semibold text-inkSecondary mb-1.5">Photos</div>
+              <div className="flex gap-2">
+                {report.photos.map((p) => (
+                  <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className="block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={p.url}
+                      alt={p.name.startsWith("cash") ? "Counted cash" : "Silom report"}
+                      className="w-[84px] h-[84px] object-cover rounded-[8px]"
+                      style={{ border: "1px solid var(--line)" }}
+                    />
+                  </a>
+                ))}
+              </div>
+              {canSharePhotos ? (
+                <button
+                  type="button"
+                  onClick={sharePhotos}
+                  className="w-full mt-2 rounded-[10px] text-[14px] font-bold text-white py-2.5"
+                  style={{ background: "#06C755" }}
+                >
+                  {photosSent ? "Photos sent ✓ (send again)" : `Send ${report.photos.length === 1 ? "photo" : "photos"} to LINE`}
+                </button>
+              ) : (
+                <p className="text-[12px] text-inkMuted mt-1.5 mb-0">
+                  {photosLoading
+                    ? "Getting the photos ready…"
+                    : "Tap a photo to open it, then save it and send it in LINE."}
+                </p>
+              )}
+              <p className="text-[11.5px] text-inkMuted mt-1.5 mb-0">Send the text first, then the photos, and choose the same LINE group.</p>
+            </div>
+          )}
         </div>
       )}
       {reportErr && !open && (
