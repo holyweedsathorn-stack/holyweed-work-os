@@ -9,7 +9,7 @@ import { BarList } from "@/components/BarList";
 import { resolveRange } from "@/lib/range";
 import { fmtTHB } from "@/lib/types";
 import { fmtDate } from "@/lib/dates";
-import { loadFinance, type FinanceData } from "@/lib/finance";
+import { loadFinance, type FinanceData, type DetailLine } from "@/lib/finance";
 
 export const dynamic = "force-dynamic";
 
@@ -329,12 +329,24 @@ function ExpensesTab({ f }: { f: FinanceData }) {
   const e = f.expenses;
   const tick = Math.max(1, Math.ceil(f.days.length / 10));
   const days = Math.max(1, f.days.length);
-  const cats = [
-    ...e.categories.map((c) => ({ label: c.label, value: c.value })),
-    ...e.overheadLines.map((l) => ({ label: l.label, value: l.amount })),
-  ]
-    .sort((a, b) => b.value - a.value)
-    .map((r, i) => ({ ...r, color: i === 0 ? "var(--warning)" : i === 1 ? "var(--accent2)" : "var(--ink-muted)" }));
+  // Salary advances are inside the salaries, so they aren't a category of their own here.
+  const cats: CatRow[] = [
+    ...e.categories
+      .filter((c) => c.label !== "Salary advances")
+      .map((c) => ({
+        label: c.label,
+        value: c.value,
+        details: e.items
+          .filter((x) => x.category === c.label)
+          .sort((a, b) => b.amount - a.amount)
+          .map((x) => ({
+            label: x.description || "—",
+            sub: `${x.date ? fmtDate(x.date) : "—"} · ${x.shop}${x.by ? ` · ${x.by}` : ""}`,
+            amount: x.amount,
+          })),
+      })),
+    ...e.overheadLines.map((l) => ({ label: l.label, value: l.amount, details: l.details })),
+  ].sort((a, b) => b.value - a.value);
   const items = [...e.items].sort((a, b) => b.amount - a.amount).slice(0, 15);
   return (
     <>
@@ -374,7 +386,8 @@ function ExpensesTab({ f }: { f: FinanceData }) {
         </div>
         <div className="card">
           <h3 className="font-display text-[15px] font-semibold mb-2">By category</h3>
-          {cats.length ? <BarList rows={cats} fmt={fmtTHB} /> : <p className="text-[13px] text-inkMuted">No costs in this period.</p>}
+          <p className="text-[12px] text-inkMuted mb-1.5">Share of all costs. Tap a category to see what's in it.</p>
+          {cats.length ? <CategoryList rows={cats} total={e.total} /> : <p className="text-[13px] text-inkMuted">No costs in this period.</p>}
           {e.advances > 0 && (
             <p className="text-[12px] text-inkMuted mt-2">
               {fmtTHB(e.advances)} of salary advances are left out: they're part of the salaries.
@@ -522,6 +535,58 @@ function PendingTab({ f }: { f: FinanceData }) {
 }
 
 /* -------------------------------------------------------------- helpers */
+
+type CatRow = { label: string; value: number; details: DetailLine[] };
+
+/** Cost categories with their share of all costs; each opens to show the people, bills or expenses behind it. */
+function CategoryList({ rows, total }: { rows: CatRow[]; total: number }) {
+  const max = Math.max(...rows.map((r) => r.value), 1);
+  return (
+    <div>
+      {rows.map((r, i) => {
+        const share = total > 0 ? r.value / total : 0;
+        const color = i === 0 ? "var(--warning)" : i === 1 ? "var(--accent2)" : "var(--ink-muted)";
+        return (
+          <details key={r.label} className="group" style={{ borderTop: i ? "1px solid var(--line)" : undefined }}>
+            <summary className="list-none cursor-pointer py-2 [&::-webkit-details-marker]:hidden">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[13px] font-medium flex items-center gap-1.5 min-w-0">
+                  <span className="text-inkMuted text-[10px] transition-transform group-open:rotate-90">▶</span>
+                  <span className="truncate">{r.label}</span>
+                </span>
+                <span className="whitespace-nowrap">
+                  <span className="num text-[13px] font-semibold">{fmtTHB(r.value)}</span>
+                  <span className="num text-[12px] text-inkMuted ml-2 inline-block w-[44px] text-right">{pct(share)}</span>
+                </span>
+              </div>
+              <div className="h-[7px] rounded-[4px] overflow-hidden mt-1.5 ml-[18px]" style={{ background: "var(--surface-2)" }}>
+                <div className="h-full rounded-[4px]" style={{ width: `${(r.value / max) * 100}%`, background: color }} />
+              </div>
+            </summary>
+            <div className="ml-[18px] mb-2.5 rounded-[10px] px-3 py-1" style={{ background: "var(--surface-2)" }}>
+              {r.details.length === 0 ? (
+                <p className="text-[12px] text-inkMuted py-1.5">No breakdown saved for this one.</p>
+              ) : (
+                r.details.map((d, j) => (
+                  <div key={j} className="flex justify-between gap-3 py-1.5" style={{ borderTop: j ? "1px solid var(--line)" : undefined }}>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px]">{d.label}</div>
+                      {d.sub && <div className="text-[11.5px] text-inkMuted">{d.sub}</div>}
+                    </div>
+                    <div className="text-right whitespace-nowrap">
+                      <div className="num text-[12.5px] font-semibold">{fmtTHB(d.amount)}</div>
+                      {r.value > 0 && <div className="num text-[11px] text-inkMuted">{pct(d.amount / r.value)}</div>}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </details>
+        );
+      })}
+    </div>
+  );
+}
 
 function Legend({ items }: { items: [string, string][] }) {
   return (

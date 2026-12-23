@@ -1,3 +1,4 @@
+import { fmtTHB } from "@/lib/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadShopKpi } from "@/lib/shop-kpi";
 import { loadMonthReport } from "@/lib/report-load";
@@ -23,7 +24,9 @@ import { pmsReceivables } from "@/lib/pms";
  *             guests' unpaid balances.
  */
 
-export type OverheadLine = { label: string; amount: number; note?: string };
+/** One row behind a category: a person, a shop's bill, an expense. */
+export type DetailLine = { label: string; sub?: string; amount: number };
+export type OverheadLine = { label: string; amount: number; note?: string; details: DetailLine[] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -60,6 +63,13 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   let fixed = 0;
   let bistro = 0;
   const fixedByCat = new Map<string, number>();
+  // What's behind each total, summed over the months in the range.
+  const people = new Map<string, { name: string; branch: string; base: number; incentive: number; total: number; carried: boolean }>();
+  const fixedRows = new Map<string, { cat: string; branch: string; share: number; full: number[]; carried: boolean }>();
+  const bistroRows = new Map<string, { share: number; full: number[]; carried: boolean }>();
+  const shareNote = (full: number[], months: number, partial: string) =>
+    months === 1 ? `${fmtTHB(full[0])} a month${partial}` : `${months} months, ${full.map(fmtTHB).join(" + ")}`;
+  let partialNote = "";
   const missing: string[] = [];
   /** Months whose salaries / rent were copied from the month before (not entered yet). */
   const estimated: string[] = [];
@@ -67,6 +77,36 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     const rep = reports[i]?.report;
     if (!rep) return;
     const share = m.days / m.daysInMonth;
+    if (months.length === 1 && m.days < m.daysInMonth) partialNote = ` · ${m.days} of ${m.daysInMonth} days`;
+    for (const p of rep.payroll) {
+      if (branch !== "all" && !scopeNames.has(p.branchName)) continue;
+      const cur = people.get(p.employeeId) ?? { name: p.name, branch: p.branchName, base: 0, incentive: 0, total: 0, carried: false };
+      cur.base += p.base * share;
+      cur.incentive += p.incentive * share;
+      cur.total += p.total * share;
+      cur.carried ||= p.carried;
+      people.set(p.employeeId, cur);
+    }
+    for (const f of rep.fixedCosts) {
+      if (branch !== "all" && !scopeIds.has(f.branchId)) continue;
+      if (!f.amount) continue;
+      const k = `${f.category}|${f.branchName}`;
+      const cur = fixedRows.get(k) ?? { cat: f.category, branch: f.branchName, share: 0, full: [], carried: false };
+      cur.share += f.amount * share;
+      cur.full.push(f.amount);
+      cur.carried ||= f.carried;
+      fixedRows.set(k, cur);
+    }
+    if (branch === "all" || branch === "sathorn") {
+      for (const c of rep.bistroCostsLines) {
+        if (!c.amount) continue;
+        const cur = bistroRows.get(c.category) ?? { share: 0, full: [], carried: false };
+        cur.share += c.amount * share;
+        cur.full.push(c.amount);
+        cur.carried ||= c.carried;
+        bistroRows.set(c.category, cur);
+      }
+    }
     const pay = rep.payroll.filter((p) => branch === "all" || scopeNames.has(p.branchName)).reduce((s, p) => s + p.total, 0);
     payroll += pay * share;
     for (const f of rep.fixedCosts) {
@@ -96,10 +136,40 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     internet: "Internet",
     other: "Other fixed costs",
   };
+  const copied = (c: boolean) => (c ? " · copied from last month" : "");
+  const byAmount = (a: DetailLine, b: DetailLine) => b.amount - a.amount;
+  const payrollDetails: DetailLine[] = [...people.values()]
+    .filter((p) => p.total > 0)
+    .map((p) => ({
+      label: p.name,
+      sub: `${p.branch} · salary ${fmtTHB(p.base)}${p.incentive > 0 ? ` + incentive ${fmtTHB(p.incentive)}` : ""}${copied(p.carried)}`,
+      amount: r2(p.total),
+    }))
+    .sort(byAmount);
+  const fixedDetails = (cat: string): DetailLine[] =>
+    [...fixedRows.values()]
+      .filter((r) => r.cat === cat)
+      .map((r) => ({ label: r.branch, sub: shareNote(r.full, r.full.length, partialNote) + copied(r.carried), amount: r2(r.share) }))
+      .sort(byAmount);
+  const BISTRO_LABEL: Record<string, string> = { rent: "Rent", electricity: "Electricity" };
   const overheadLines: OverheadLine[] = [
-    { label: "Salaries & incentives", amount: r2(payroll) },
-    ...[...fixedByCat.entries()].map(([c, v]) => ({ label: FIXED_LABEL[c] ?? c[0].toUpperCase() + c.slice(1), amount: r2(v) })),
-    ...(bistro > 0 ? [{ label: "Holy Bistro rent & electricity", amount: r2(bistro) }] : []),
+    { label: "Salaries & incentives", amount: r2(payroll), details: payrollDetails },
+    ...[...fixedByCat.entries()].map(([c, v]) => ({
+      label: FIXED_LABEL[c] ?? c[0].toUpperCase() + c.slice(1),
+      amount: r2(v),
+      details: fixedDetails(c),
+    })),
+    ...(bistro > 0
+      ? [
+          {
+            label: "Holy Bistro rent & electricity",
+            amount: r2(bistro),
+            details: [...bistroRows.entries()]
+              .map(([c, r]) => ({ label: BISTRO_LABEL[c] ?? c, sub: shareNote(r.full, r.full.length, partialNote) + copied(r.carried), amount: r2(r.share) }))
+              .sort(byAmount),
+          },
+        ]
+      : []),
   ].filter((l) => l.amount > 0);
 
   // ------------------------------------------------------------- cash & bank
