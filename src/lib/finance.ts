@@ -65,7 +65,10 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   let bistro = 0;
   const fixedByCat = new Map<string, number>();
   // What's behind each total, summed over the months in the range.
-  const people = new Map<string, { name: string; branch: string; base: number; incentive: number; total: number; carried: boolean }>();
+  const people = new Map<
+    string,
+    { name: string; branch: string; base: number; incentive: number; total: number; carried: boolean; fullBase: number[]; fullIncentive: number }
+  >();
   const fixedRows = new Map<string, { cat: string; branch: string; share: number; full: number[]; carried: boolean }>();
   const bistroRows = new Map<string, { share: number; full: number[]; carried: boolean }>();
   const shareNote = (full: number[], months: number, partial: string) =>
@@ -81,7 +84,18 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     if (months.length === 1 && m.days < m.daysInMonth) partialNote = ` · ${m.days} of ${m.daysInMonth} days`;
     for (const p of rep.payroll) {
       if (branch !== "all" && !scopeNames.has(p.branchName)) continue;
-      const cur = people.get(p.employeeId) ?? { name: p.name, branch: p.branchName, base: 0, incentive: 0, total: 0, carried: false };
+      const cur = people.get(p.employeeId) ?? {
+        name: p.name,
+        branch: p.branchName,
+        base: 0,
+        incentive: 0,
+        total: 0,
+        carried: false,
+        fullBase: [],
+        fullIncentive: 0,
+      };
+      cur.fullBase.push(p.base);
+      cur.fullIncentive += p.incentive;
       cur.base += p.base * share;
       cur.incentive += p.incentive * share;
       cur.total += p.total * share;
@@ -143,7 +157,15 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     .filter((p) => p.total > 0)
     .map((p) => ({
       label: p.name,
-      sub: `${p.branch} · salary ${fmtTHB(p.base)}${p.incentive > 0 ? ` + incentive ${fmtTHB(p.incentive)}` : ""}${copied(p.carried)}`,
+      // The amount is this period's share; say the monthly salary it comes from.
+      sub: [
+        p.branch,
+        `salary ${shareNote(p.fullBase, p.fullBase.length, partialNote)}`,
+        p.fullIncentive > 0 ? `incentive ${fmtTHB(p.fullIncentive)}` : p.carried ? "incentive not entered yet" : null,
+        p.carried ? "salary copied from last month" : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       amount: r2(p.total),
     }))
     .sort(byAmount);
