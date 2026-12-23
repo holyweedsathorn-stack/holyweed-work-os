@@ -15,6 +15,8 @@ export type KpiBranch = {
   profit: number | null;
   bills: number;
   expenses: number;
+  /** How this shop's customers paid. */
+  pay?: { cash: number; card: number; promptpay: number; delivery: number };
 };
 
 export type KpiDay = {
@@ -61,7 +63,15 @@ export type KpiData = {
   expenseCats: { label: string; value: number }[];
   expenseItems: KpiExpenseItem[];
   /** Hostel rooms from the PMS, included in the totals above (null when not in scope). */
-  hostel?: { revenue: number; comm: number; net: number; nights: number; error: string | null } | null;
+  hostel?: {
+    revenue: number;
+    comm: number;
+    net: number;
+    nights: number;
+    error: string | null;
+    /** Each hostel's room revenue, with the shop its money is rung through. */
+    byHostel?: { name: string; branchSlug: string; revenue: number; comm: number; net: number; nights: number }[];
+  } | null;
 };
 
 type Key = "revenue" | "profit" | "expenses" | "net";

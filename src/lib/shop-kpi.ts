@@ -91,7 +91,17 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
   const perBranch = new Map<string, KpiBranch>(
     scopeBranches.map((b) => [
       b.id,
-      { slug: b.slug, name: b.name, revenue: 0, prevRevenue: 0, cost: 0, profit: null, bills: 0, expenses: 0 },
+      {
+        slug: b.slug,
+        name: b.name,
+        revenue: 0,
+        prevRevenue: 0,
+        cost: 0,
+        profit: null,
+        bills: 0,
+        expenses: 0,
+        pay: { cash: 0, card: 0, promptpay: 0, delivery: 0 },
+      },
     ])
   );
   const perDay = new Map<string, KpiDay>();
@@ -148,6 +158,7 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
       if (row.profit != null) dd.profit = (dd.profit ?? 0) + (Number(row.profit) || 0);
       for (const k of Object.keys(payTotals) as (keyof typeof payTotals)[]) {
         payTotals[k] += Number(row[k]) || 0;
+        if (b?.pay) b.pay[k] += Number(row[k]) || 0;
       }
       if (row.gross_sales != null) grossSales = (grossSales ?? 0) + (Number(row.gross_sales) || 0);
       if (row.discount != null) discount = (discount ?? 0) + (Number(row.discount) || 0);
@@ -176,6 +187,8 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
     const shopId = Object.keys(branchById).find((id) => branchById[id]?.slug === h.branchSlug);
     const sb = shopId ? perBranch.get(shopId) : undefined;
     hostel ??= { revenue: 0, comm: 0, net: 0, nights: 0, error: null };
+    const one = { name: h.name, branchSlug: h.branchSlug, revenue: 0, comm: 0, net: 0, nights: 0 };
+    (hostel.byHostel ??= []).push(one);
     for (const d of r.data.days) {
       if (d.date >= range.from && d.date <= range.to) {
         cost += d.comm;
@@ -185,6 +198,10 @@ export async function loadShopKpi(supabase: SupabaseClient, branch: string, rang
           if (sb.profit != null) sb.profit -= d.comm;
         }
         hostel.revenue += d.roomRev + d.extras - d.discounts;
+        one.revenue += d.roomRev + d.extras - d.discounts;
+        one.comm += d.comm;
+        one.net += d.net;
+        one.nights += d.sold;
         hostel.comm += d.comm;
         hostel.net += d.net;
         hostel.nights += d.sold;

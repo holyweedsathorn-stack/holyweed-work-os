@@ -1,3 +1,5 @@
+import { fmtDate } from "@/lib/dates";
+import { fmtTHB } from "@/lib/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadShopKpi } from "@/lib/shop-kpi";
 import { loadMonthReport } from "@/lib/report-load";
@@ -23,7 +25,9 @@ import { pmsReceivables } from "@/lib/pms";
  *             guests' unpaid balances.
  */
 
-export type OverheadLine = { label: string; amount: number; note?: string };
+/** One row behind a category: a person, a shop's bill, an expense. */
+export type DetailLine = { label: string; sub?: string; amount: number };
+export type OverheadLine = { label: string; amount: number; note?: string; details: DetailLine[] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -60,6 +64,13 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   let fixed = 0;
   let bistro = 0;
   const fixedByCat = new Map<string, number>();
+  // What's behind each total, summed over the months in the range.
+  const people = new Map<string, { name: string; branch: string; base: number; incentive: number; total: number; carried: boolean }>();
+  const fixedRows = new Map<string, { cat: string; branch: string; share: number; full: number[]; carried: boolean }>();
+  const bistroRows = new Map<string, { share: number; full: number[]; carried: boolean }>();
+  const shareNote = (full: number[], months: number, partial: string) =>
+    months === 1 ? `${fmtTHB(full[0])} a month${partial}` : `${months} months, ${full.map(fmtTHB).join(" + ")}`;
+  let partialNote = "";
   const missing: string[] = [];
   /** Months whose salaries / rent were copied from the month before (not entered yet). */
   const estimated: string[] = [];
@@ -67,6 +78,36 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     const rep = reports[i]?.report;
     if (!rep) return;
     const share = m.days / m.daysInMonth;
+    if (months.length === 1 && m.days < m.daysInMonth) partialNote = ` · ${m.days} of ${m.daysInMonth} days`;
+    for (const p of rep.payroll) {
+      if (branch !== "all" && !scopeNames.has(p.branchName)) continue;
+      const cur = people.get(p.employeeId) ?? { name: p.name, branch: p.branchName, base: 0, incentive: 0, total: 0, carried: false };
+      cur.base += p.base * share;
+      cur.incentive += p.incentive * share;
+      cur.total += p.total * share;
+      cur.carried ||= p.carried;
+      people.set(p.employeeId, cur);
+    }
+    for (const f of rep.fixedCosts) {
+      if (branch !== "all" && !scopeIds.has(f.branchId)) continue;
+      if (!f.amount) continue;
+      const k = `${f.category}|${f.branchName}`;
+      const cur = fixedRows.get(k) ?? { cat: f.category, branch: f.branchName, share: 0, full: [], carried: false };
+      cur.share += f.amount * share;
+      cur.full.push(f.amount);
+      cur.carried ||= f.carried;
+      fixedRows.set(k, cur);
+    }
+    if (branch === "all" || branch === "sathorn") {
+      for (const c of rep.bistroCostsLines) {
+        if (!c.amount) continue;
+        const cur = bistroRows.get(c.category) ?? { share: 0, full: [], carried: false };
+        cur.share += c.amount * share;
+        cur.full.push(c.amount);
+        cur.carried ||= c.carried;
+        bistroRows.set(c.category, cur);
+      }
+    }
     const pay = rep.payroll.filter((p) => branch === "all" || scopeNames.has(p.branchName)).reduce((s, p) => s + p.total, 0);
     payroll += pay * share;
     for (const f of rep.fixedCosts) {
@@ -96,11 +137,173 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     internet: "Internet",
     other: "Other fixed costs",
   };
+  const copied = (c: boolean) => (c ? " · copied from last month" : "");
+  const byAmount = (a: DetailLine, b: DetailLine) => b.amount - a.amount;
+  const payrollDetails: DetailLine[] = [...people.values()]
+    .filter((p) => p.total > 0)
+    .map((p) => ({
+      label: p.name,
+      sub: `${p.branch} · salary ${fmtTHB(p.base)}${p.incentive > 0 ? ` + incentive ${fmtTHB(p.incentive)}` : ""}${copied(p.carried)}`,
+      amount: r2(p.total),
+    }))
+    .sort(byAmount);
+  const fixedDetails = (cat: string): DetailLine[] =>
+    [...fixedRows.values()]
+      .filter((r) => r.cat === cat)
+      .map((r) => ({ label: r.branch, sub: shareNote(r.full, r.full.length, partialNote) + copied(r.carried), amount: r2(r.share) }))
+      .sort(byAmount);
+  const BISTRO_LABEL: Record<string, string> = { rent: "Rent", electricity: "Electricity" };
   const overheadLines: OverheadLine[] = [
-    { label: "Salaries & incentives", amount: r2(payroll) },
-    ...[...fixedByCat.entries()].map(([c, v]) => ({ label: FIXED_LABEL[c] ?? c[0].toUpperCase() + c.slice(1), amount: r2(v) })),
-    ...(bistro > 0 ? [{ label: "Holy Bistro rent & electricity", amount: r2(bistro) }] : []),
+    { label: "Salaries & incentives", amount: r2(payroll), details: payrollDetails },
+    ...[...fixedByCat.entries()].map(([c, v]) => ({
+      label: FIXED_LABEL[c] ?? c[0].toUpperCase() + c.slice(1),
+      amount: r2(v),
+      details: fixedDetails(c),
+    })),
+    ...(bistro > 0
+      ? [
+          {
+            label: "Holy Bistro rent & electricity",
+            amount: r2(bistro),
+            details: [...bistroRows.entries()]
+              .map(([c, r]) => ({ label: BISTRO_LABEL[c] ?? c, sub: shareNote(r.full, r.full.length, partialNote) + copied(r.carried), amount: r2(r.share) }))
+              .sort(byAmount),
+          },
+        ]
+      : []),
   ].filter((l) => l.amount > 0);
+
+  // ------------------------------------------------------------ sales mix
+  // Hostel money is rung through its shop's Silom, so each shop's own sales
+  // are its Silom sales less its hostel's room revenue (from the PMS, by night
+  // stayed). Holy Bistro doesn't go through Silom: its staff log its sales.
+  const withBistro = branch === "all" || branch === "sathorn";
+  const { data: bistroRows2 } = withBistro
+    ? await admin
+        .from("bistro_sales_daily")
+        .select("sale_date, cash, promptpay, grab, line_man")
+        .eq("org_id", orgId)
+        .gte("sale_date", range.from)
+        .lte("sale_date", range.to)
+    : { data: [] as any[] };
+  const num = (v: unknown) => Number(v ?? 0) || 0;
+  const bistroSales = (bistroRows2 ?? []).reduce(
+    (s: number, r: any) => s + num(r.cash) + num(r.promptpay) + num(r.grab) + num(r.line_man),
+    0,
+  );
+  const rangeDays = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 864e5) + 1;
+  const loggedDays = Math.min(rangeDays, new Set((bistroRows2 ?? []).map((r: any) => r.sale_date)).size);
+  type MixFact = { label: string; value: string; sub?: string };
+  type MixRow = {
+    key: string;
+    label: string;
+    amount: number;
+    note?: string;
+    kind: "shop" | "hostel" | "bistro";
+    facts: MixFact[];
+    href: string;
+    hrefLabel: string;
+  };
+  const money = (v: number) => (v < 0 ? `−${fmtTHB(-v)}` : fmtTHB(v));
+  const share = (part: number, whole: number) => (whole > 0 ? ` · ${((part / whole) * 100).toFixed(0)}%` : "");
+  const mix: MixRow[] = [];
+  for (const b of kpi.branches) {
+    const hs = (kpi.hostel?.byHostel ?? []).filter((h) => h.branchSlug === b.slug);
+    const hostelRev = hs.reduce((t, h) => t + h.revenue, 0);
+    const shopOnly = Math.max(0, b.revenue - hostelRev);
+    const daysSold = [...shopKpi.bySlugDate.entries()].filter(([, v]) => (v[b.slug] ?? 0) > 0);
+    const best = daysSold.sort((x, y) => (y[1][b.slug] ?? 0) - (x[1][b.slug] ?? 0))[0];
+    const change = b.prevRevenue > 0 ? ((b.revenue - b.prevRevenue) / b.prevRevenue) * 100 : null;
+    const facts: MixFact[] = [
+      { label: "Silom sales", value: fmtTHB(b.revenue), sub: "everything rung through this shop's till" },
+      ...(hostelRev > 0 ? [{ label: "Less hostel rooms", value: money(-hostelRev), sub: hs.map((h) => h.name).join(", ") }] : []),
+      { label: "Shop's own sales", value: fmtTHB(shopOnly) },
+      { label: "Bills", value: b.bills.toLocaleString("en-US"), sub: b.bills ? `average bill ${fmtTHB(b.revenue / b.bills)}` : undefined },
+      {
+        label: "Average per day",
+        value: fmtTHB(daysSold.length ? b.revenue / daysSold.length : 0),
+        sub: `${daysSold.length} days with sales`,
+      },
+      ...(best ? [{ label: "Best day", value: fmtTHB(best[1][b.slug] ?? 0), sub: fmtDate(best[0]) }] : []),
+      ...(change != null
+        ? [{ label: "vs the period before", value: `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}%`, sub: `was ${fmtTHB(b.prevRevenue)}` }]
+        : []),
+      ...(b.pay
+        ? ([
+            ["cash", b.pay.cash],
+            ["card", b.pay.card],
+            ["PromptPay / transfer", b.pay.promptpay],
+            ["delivery apps", b.pay.delivery],
+          ] as [string, number][])
+            .filter(([, v]) => v > 0)
+            .map(([l, v]) => ({ label: `Paid by ${l}`, value: fmtTHB(v), sub: share(v, b.revenue).slice(3) + " of Silom sales" }))
+        : []),
+    ];
+    mix.push({
+      key: `shop-${b.slug}`,
+      label: `${b.name} shop`,
+      amount: r2(shopOnly),
+      kind: "shop",
+      facts,
+      href: `/shop?branch=${b.slug}`,
+      hrefLabel: "Shop dashboard",
+    });
+    for (const h of hs) {
+      mix.push({
+        key: `hostel-${h.branchSlug}`,
+        label: h.name,
+        amount: r2(h.revenue),
+        kind: "hostel",
+        facts: [
+          { label: "Room revenue", value: fmtTHB(h.revenue), sub: "rooms, extras less discounts, by night stayed" },
+          { label: "Nights sold", value: h.nights.toLocaleString("en-US") },
+          { label: "Average per night", value: fmtTHB(h.nights ? h.revenue / h.nights : 0) },
+          { label: "OTA commission", value: money(-h.comm), sub: h.revenue ? `${((h.comm / h.revenue) * 100).toFixed(1)}% of room revenue` : undefined },
+          { label: "After commission", value: fmtTHB(h.net) },
+        ],
+        href: `/hostel-dashboard?branch=${h.branchSlug}`,
+        hrefLabel: "Hostel dashboard",
+      });
+    }
+  }
+  if (withBistro) {
+    const sum = (k: string) => (bistroRows2 ?? []).reduce((t: number, r: any) => t + num(r[k]), 0);
+    const logged = new Set((bistroRows2 ?? []).map((r: any) => r.sale_date as string));
+    const notLogged: string[] = [];
+    for (let d = range.from; d <= range.to && d < bangkokToday(); d = addDays(d, 1)) if (!logged.has(d)) notLogged.push(d);
+    mix.push({
+      key: "bistro",
+      label: "Holy Bistro",
+      amount: r2(bistroSales),
+      kind: "bistro",
+      note: `${loggedDays} of ${rangeDays} days logged by staff`,
+      facts: [
+        ...([
+          ["Cash", "cash"],
+          ["PromptPay", "promptpay"],
+          ["Grab", "grab"],
+          ["LINE MAN", "line_man"],
+        ] as [string, string][]).map(([l, k]) => ({ label: l, value: fmtTHB(sum(k)), sub: share(sum(k), bistroSales).slice(3) || undefined })),
+        { label: "Average per logged day", value: fmtTHB(loggedDays ? bistroSales / loggedDays : 0) },
+        ...(notLogged.length
+          ? [
+              {
+                label: "Days not logged",
+                value: String(notLogged.length),
+                sub: notLogged.length > 6 ? `latest: ${notLogged.slice(-6).map(fmtDate).join(", ")}` : notLogged.map(fmtDate).join(", "),
+              },
+            ]
+          : []),
+      ],
+      href: "/reconciliation",
+      hrefLabel: "Bank reconciliation",
+    });
+  }
+  const salesMix = {
+    total: r2(mix.reduce((t, m) => t + m.amount, 0)),
+    rows: mix,
+    hostelError: kpi.hostel?.error ?? null,
+  };
 
   // ------------------------------------------------------------- cash & bank
   const [{ data: accounts }, { data: txIn }, { data: fxRows }, { data: bagRows }] = await Promise.all([
@@ -203,6 +406,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     kpi,
     branches: scope,
     today: bangkokToday(),
+    salesMix,
     profit: {
       revenue: kpi.revenue,
       gross,
