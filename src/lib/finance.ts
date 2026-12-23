@@ -328,9 +328,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   };
 
   // ------------------------------------------------- profit by business
-  // Each branch's day-to-day expenses, salaries, rent and utilities are shared
-  // between its shop and its hostel by their share of the branch's sales.
-  // Holy Bistro carries its own rent and electricity. What belongs to no one
+  // The shop pays its branch's salaries, rent, utilities and any expense not
+  // logged for one business. A hostel carries its OTA commission and the
+  // expenses logged for it. Holy Bistro carries its own rent and electricity. What belongs to no one
   // branch (management salaries, shared expenses) is its own row, so the rows
   // add up to the whole business.
   type UnitFact = { label: string; value: string; sub?: string };
@@ -345,7 +345,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     facts: UnitFact[];
   };
   const advancesByShop = new Map<string, number>();
-  // Expenses logged for one business go to it; the rest are shared by sales.
+  // Expenses logged for one business go to it; the rest are the shop's.
   const taggedExp = new Map<string, number>();
   const tagKey = (shop: string, business: string) => `${shop}|${business}`;
   for (const x of kpi.expenseItems) {
@@ -376,7 +376,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     const tagHostel = taggedFor(b.name, "hostel");
     const tagBistro = withBistro ? taggedFor(b.name, "bistro") : 0;
     bistroOwnExp += tagBistro;
-    // What's left untagged is shared between the shop and hostel by sales.
+    // What's left untagged is paid by the shop.
     const dtd = Math.max(0, dtdAll - tagShop - tagHostel - tagBistro);
     const pay = payrollByBranch.get(b.name) ?? 0;
     const fix = fixedByBranch.get(b.name) ?? 0;
@@ -393,7 +393,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       parts.push({ key: `hostel-${h.branchSlug}`, label: h.name, kind: "hostel", sales: h.revenue, gross: h.revenue - h.comm, goods: h.comm, goodsLabel: "OTA commission" });
     }
     for (const u of parts) {
-      const w = branchSales > 0 ? u.sales / branchSales : parts.length ? 1 / parts.length : 0;
+      // The shop pays the branch's salaries, rent, utilities and any expense not
+      // logged for one business; a hostel carries only what was logged for it.
+      const w = u.kind === "shop" ? 1 : 0;
       const own = u.kind === "shop" ? tagShop : tagHostel;
       const c = { own, dtd: dtd * w, pay: pay * w, fix: fix * w };
       const costs = c.own + c.dtd + c.pay + c.fix;
@@ -411,9 +413,13 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
           { label: u.goodsLabel, value: neg(u.goods) },
           { label: "Gross profit", value: fmtTHB(u.gross), sub: u.sales ? `${((u.gross / u.sales) * 100).toFixed(1)}% of sales` : undefined },
           { label: "Its own expenses", value: neg(c.own), sub: `logged for ${u.label}` },
-          { label: "Other day-to-day expenses", value: neg(c.dtd), sub: `${(w * 100).toFixed(0)}% of ${b.name}'s ${fmtTHB(dtd)} not logged for one business` },
-          { label: "Salaries & incentives", value: neg(c.pay), sub: `${(w * 100).toFixed(0)}% of ${b.name}'s ${fmtTHB(pay)}` },
-          { label: "Rent & utilities", value: neg(c.fix), sub: `${(w * 100).toFixed(0)}% of ${b.name}'s ${fmtTHB(fix)}` },
+          ...(u.kind === "shop"
+            ? [
+                { label: "Other day-to-day expenses", value: neg(c.dtd), sub: `${b.name}'s expenses not logged for one business` },
+                { label: "Salaries & incentives", value: neg(c.pay), sub: `all of ${b.name}'s staff` },
+                { label: "Rent & utilities", value: neg(c.fix), sub: `${b.name}'s, from the Monthly report` },
+              ]
+            : [{ label: "Salaries, rent & utilities", value: fmtTHB(0), sub: `paid by ${b.name} shop` }]),
           { label: "Net profit", value: net < 0 ? neg(-net) : fmtTHB(net), sub: u.sales ? `${((net / u.sales) * 100).toFixed(1)}% of sales` : undefined },
         ],
       });
