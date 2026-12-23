@@ -282,20 +282,22 @@ export function ShopSalesForm({
 
           <Amount name="hostel_ota" label="Hostel OTA (Silom)" hint="Only if the Silom report has a Hostel OTA line." />
 
-          <div className="rounded-[10px] p-3 grid gap-2" style={{ border: "1px solid var(--line)" }}>
-            <div>
-              <div className="text-[12.5px] font-semibold">Hostel walk-ins</div>
-              <div className="text-[11.5px] text-inkMuted">
-                Hostel guests who paid at the shop today. This money is already in the Silom figures above, so it isn't
-                added again. Leave empty if none.
-              </div>
+          {/* Most days have no walk-in guests, so this stays closed until tapped. */}
+          <details className="group rounded-[10px] px-3 py-2" style={{ border: "1px solid var(--line)" }}>
+            <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden text-[12.5px] font-semibold" style={{ color: "var(--accent)" }}>
+              <span className="group-open:hidden">+ Hostel walk-ins</span>
+              <span className="hidden group-open:inline">− Hostel walk-ins</span>
+            </summary>
+            <div className="text-[11.5px] text-inkMuted mt-1.5 mb-2">
+              Hostel guests who paid at the shop today. This money is already in the Silom figures above, so it isn't
+              added again.
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2 pb-1">
               <Amount name="hostel_walkin_cash" label="Cash" />
               <Amount name="hostel_walkin_card" label="Card" />
               <Amount name="hostel_walkin_promptpay" label="PromptPay" />
             </div>
-          </div>
+          </details>
 
           <Amount name="profit" label="Profit (Silom), optional" hint="From the Silom report. Left empty, the LINE report uses Silom's figure once it has synced." />
 

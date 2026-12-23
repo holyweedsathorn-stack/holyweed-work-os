@@ -117,6 +117,9 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
   return (
     <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
       <SalesMixCard f={f} />
+      <div className="sm:col-span-2 xl:col-span-4">
+        <ByBusinessCard f={f} />
+      </div>
       <BigCard
         color="var(--good)"
         title="Profit"
@@ -324,6 +327,71 @@ function SalesMixCard({ f }: { f: FinanceData }) {
   );
 }
 
+function ByBusinessCard({ f }: { f: FinanceData }) {
+  const bb = f.byBusiness;
+  const COLOR = { shop: "var(--good)", hostel: "var(--accent2)", bistro: "var(--warning)", shared: "var(--ink-muted)" } as const;
+  const cols = "grid items-center gap-x-3 grid-cols-[1fr_86px_60px] sm:grid-cols-[1fr_100px_100px_100px_100px_64px]";
+  const netColor = (v: number) => (v >= 0 ? "var(--good)" : "var(--critical)");
+  // A margin beyond ±100% (tiny sales against a month of costs) says nothing useful.
+  const margin = (net: number, sales: number) => (sales > 0 && Math.abs(net / sales) <= 1 ? pct(net / sales) : "—");
+  return (
+    <div className="card">
+      <h3 className="font-display text-[15px] font-semibold">Profit by business</h3>
+      <p className="text-[11.5px] text-inkMuted mb-2">
+        Each branch's expenses, salaries, rent and utilities are shared between its shop and hostel by their sales.
+        Tap a line to see how.
+      </p>
+      <div className={`${cols} text-[11px] font-semibold uppercase tracking-wide text-inkMuted py-1`}>
+        <span>Business</span>
+        <span className="hidden sm:block text-right">Sales</span>
+        <span className="hidden sm:block text-right">Gross</span>
+        <span className="hidden sm:block text-right">Costs</span>
+        <span className="text-right">Net</span>
+        <span className="text-right">Margin</span>
+      </div>
+      {bb.units.map((u) => (
+        <details key={u.key} className="group" style={{ borderTop: "1px solid var(--line)" }}>
+          <summary className={`${cols} list-none cursor-pointer [&::-webkit-details-marker]:hidden py-2`}>
+            <span className="text-[13px] font-medium flex items-center gap-1.5 min-w-0">
+              <span className="text-inkMuted text-[9px] transition-transform group-open:rotate-90">▶</span>
+              <span className="w-[8px] h-[8px] rounded-full shrink-0" style={{ background: COLOR[u.kind] }} />
+              <span className="truncate">{u.label}</span>
+            </span>
+            <span className="hidden sm:block num text-[12.5px] text-right">{u.sales ? fmtTHB(u.sales) : "—"}</span>
+            <span className="hidden sm:block num text-[12.5px] text-right">{u.gross ? fmtTHB(u.gross) : "—"}</span>
+            <span className="hidden sm:block num text-[12.5px] text-right">{money(-u.costs)}</span>
+            <span className="num text-[13px] font-semibold text-right" style={{ color: netColor(u.net) }}>
+              {money(u.net)}
+            </span>
+            <span className="num text-[12px] text-inkMuted text-right">{margin(u.net, u.sales)}</span>
+          </summary>
+          <div className="mb-2.5 ml-[18px] rounded-[10px] px-3 py-1.5 grid gap-x-6 grid-cols-1 md:grid-cols-2" style={{ background: "var(--surface-2)" }}>
+            {u.facts.map((x) => (
+              <div key={x.label} className="flex justify-between gap-3 py-1.5" style={{ borderBottom: "1px solid var(--line)" }}>
+                <div className="min-w-0">
+                  <div className="text-[12.5px]">{x.label}</div>
+                  {x.sub && <div className="text-[11.5px] text-inkMuted">{x.sub}</div>}
+                </div>
+                <div className="num text-[12.5px] font-semibold whitespace-nowrap">{x.value}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      ))}
+      <div className={`${cols} py-2 font-semibold`} style={{ borderTop: "1px solid var(--line-strong)" }}>
+        <span className="text-[13px] pl-[18px]">All businesses</span>
+        <span className="hidden sm:block num text-[12.5px] text-right">{fmtTHB(bb.total.sales)}</span>
+        <span className="hidden sm:block num text-[12.5px] text-right">{fmtTHB(bb.total.gross)}</span>
+        <span className="hidden sm:block num text-[12.5px] text-right">{money(-bb.total.costs)}</span>
+        <span className="num text-[13px] text-right" style={{ color: netColor(bb.total.net) }}>
+          {money(bb.total.net)}
+        </span>
+        <span className="num text-[12px] text-inkMuted text-right">{margin(bb.total.net, bb.total.sales)}</span>
+      </div>
+    </div>
+  );
+}
+
 /* --------------------------------------------------------------- profit */
 
 function ProfitTab({ f }: { f: FinanceData }) {
@@ -371,22 +439,8 @@ function ProfitTab({ f }: { f: FinanceData }) {
             }))}
           />
         </div>
-        <div className="card lg:col-span-2">
-          <h3 className="font-display text-[15px] font-semibold mb-2">By shop</h3>
-          <Table
-            head={["Shop", "Sales", "Gross profit", "Expenses", "After expenses"]}
-            rows={f.kpi.branches.map((b) => {
-              const g = b.profit ?? b.revenue - b.cost;
-              return { cells: [b.name, fmtTHB(b.revenue), fmtTHB(g), fmtTHB(b.expenses), money(g - b.expenses)] };
-            })}
-          />
-          <p className="text-[12px] text-inkMuted mt-2">
-            Per shop shows day-to-day expenses only; salaries, rent and utilities are on the{" "}
-            <Link href="/report" style={{ color: "var(--accent)" }}>
-              Monthly report
-            </Link>
-            .
-          </p>
+        <div className="lg:col-span-2">
+          <ByBusinessCard f={f} />
         </div>
       </div>
     </>
