@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { logManagementExpense, deleteManagementExpense } from "@/app/(app)/expenses/actions";
-import { EXPENSE_CATEGORIES } from "@/lib/expense-categories";
+import { EXPENSE_CATEGORIES, businessesForBranch } from "@/lib/expense-categories";
 import { PAID_FROM, MANAGEMENT_MAX_DAYS_BACK } from "@/lib/management-expenses";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 
@@ -57,7 +57,7 @@ export function ManagementExpenseForm({
   branches,
   today,
 }: {
-  branches: { id: string; name: string }[];
+  branches: { id: string; name: string; slug: string }[];
   today: string;
 }) {
   const router = useRouter();
@@ -69,13 +69,17 @@ export function ManagementExpenseForm({
   const [shop, setShop] = useState("");
   const [paidFrom, setPaidFrom] = useState("expenses_account");
 
-  const shopOptions = [...branches.map((b) => ({ id: b.id, label: b.name })), { id: "shared", label: "Shared" }];
+  // Each branch's businesses (shop, hostel, bistro), then Shared. Sent as "branchId|business".
+  const shopOptions = [
+    ...branches.flatMap((b) => businessesForBranch(b.slug, b.name).map((x) => ({ id: `${b.id}|${x.id}`, label: x.label }))),
+    { id: "shared", label: "Shared" },
+  ];
 
   function submit(formData: FormData) {
     setError(null);
     setSaved(false);
     if (!shop) {
-      setError("Choose a shop, or Shared.");
+      setError("Choose which business it was for, or Shared.");
       return;
     }
     start(async () => {
@@ -136,7 +140,7 @@ export function ManagementExpenseForm({
         </label>
 
         <div className="text-[12px] font-semibold text-inkSecondary">
-          Shop
+          Which business
           <Pills name="branch" options={shopOptions} value={shop} onChange={setShop} />
         </div>
 

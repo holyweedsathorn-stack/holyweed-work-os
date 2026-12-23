@@ -4,7 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { Topbar } from "@/components/Topbar";
 import { ManagementExpenseForm, DeleteExpenseButton } from "@/components/ManagementExpenseForm";
 import { bangkokToday, type Branch } from "@/lib/types";
-import { RECEIPT_BUCKET, expenseCategoryLabel } from "@/lib/expense-log";
+import { RECEIPT_BUCKET, expenseCategoryLabel, businessLabel } from "@/lib/expense-log";
 import { PAID_FROM, paidFromLabel } from "@/lib/management-expenses";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 type Row = {
   id: string;
   branch_id: string | null;
+  business: string | null;
   expense_date: string;
   category: string;
   amount: number;
@@ -63,7 +64,7 @@ export default async function ExpensesPage({
 
   let q = supabase
     .from("expense_entries")
-    .select("id, branch_id, expense_date, category, amount, description, receipt_path, logged_by_name, logged_by_user, paid_from")
+    .select("id, branch_id, expense_date, category, amount, description, receipt_path, logged_by_name, logged_by_user, paid_from, business")
     .gte("expense_date", `${month}-01`)
     .lt("expense_date", `${shiftMonth(month, 1)}-01`)
     .order("expense_date", { ascending: false })
@@ -101,7 +102,7 @@ export default async function ExpensesPage({
       <Topbar title="Expenses" sub="Management and staff expenses, with receipts" branch={branch} />
       <div className="flex-1 overflow-y-auto px-4 md:px-7 py-6 pb-16">
         <div className="grid gap-3.5 items-start grid-cols-1 lg:grid-cols-[1fr_2fr]">
-          <ManagementExpenseForm branches={branches.map((b) => ({ id: b.id, name: b.name }))} today={today} />
+          <ManagementExpenseForm branches={branches.map((b) => ({ id: b.id, name: b.name, slug: b.slug }))} today={today} />
 
           <div className="flex flex-col gap-3.5 min-w-0">
             <div className="card">
@@ -181,7 +182,9 @@ export default async function ExpensesPage({
                               </div>
                             </td>
                             <td className="py-2 pr-2 align-top whitespace-nowrap">
-                              {r.branch_id ? branchName.get(r.branch_id) ?? "—" : "Shared"}
+                              {r.branch_id
+                                ? businessLabel(r.business, branchName.get(r.branch_id) ?? "—") ?? branchName.get(r.branch_id) ?? "—"
+                                : "Shared"}
                             </td>
                             <td className="py-2 pr-2 align-top whitespace-nowrap">{paidFromLabel(r.paid_from)}</td>
                             <td className="py-2 pr-2 align-top text-right whitespace-nowrap font-semibold">{baht(Number(r.amount))}</td>

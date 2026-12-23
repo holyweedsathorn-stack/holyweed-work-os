@@ -8,6 +8,8 @@ import { addDays, bangkokToday } from "@/lib/types";
 import {
   EXPENSE_CATEGORIES,
   RECEIPT_BUCKET,
+  businessLabel,
+  parseBusiness,
   expenseCategoryLabel,
   rollupExpenseDays,
   type ExpenseLogCategory,
@@ -49,6 +51,10 @@ export async function logExpense(formData: FormData): Promise<LogExpenseResult> 
 
   const admin = createAdminClient();
   const branchId = await resolveWorkingBranch(guard.employeeId, guard.branchId);
+  const { data: branch } = await admin.from("branches").select("name, slug").eq("id", branchId).maybeSingle();
+  if (!branch) return { ok: false, error: "Couldn't work out which shop you're at." };
+  const business = parseBusiness(formData.get("business"), branch.slug as string);
+  if (!business) return { ok: false, error: "Choose which business it was for." };
   const id = crypto.randomUUID();
   const receiptPath = `${guard.orgId}/${branchId}/${dateRaw}/${id}.jpg`;
 
@@ -69,6 +75,7 @@ export async function logExpense(formData: FormData): Promise<LogExpenseResult> 
     logged_by: guard.employeeId,
     logged_by_name: guard.fullName,
     source: "app",
+    business,
   });
   if (error) {
     await admin.storage.from(RECEIPT_BUCKET).remove([receiptPath]);
@@ -77,7 +84,6 @@ export async function logExpense(formData: FormData): Promise<LogExpenseResult> 
 
   await rollupExpenseDays(guard.orgId, branchId, [dateRaw]);
 
-  const { data: branch } = await admin.from("branches").select("name").eq("id", branchId).maybeSingle();
   const when = new Date().toLocaleString("en-GB", {
     timeZone: "Asia/Bangkok",
     day: "numeric",
@@ -87,7 +93,7 @@ export async function logExpense(formData: FormData): Promise<LogExpenseResult> 
   });
   const shareText = [
     "💸 Expense",
-    `${branch?.name ?? ""} · ${when}${dateRaw !== today ? ` (for ${dateRaw})` : ""}`,
+    `${businessLabel(business, branch.name as string)} · ${when}${dateRaw !== today ? ` (for ${dateRaw})` : ""}`,
     `${expenseCategoryLabel(category)} · ฿${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`,
     description,
     `By ${guard.fullName}`,
@@ -107,10 +113,12 @@ export type RecentExpense = {
   byName: string;
   source: "app" | "sheet";
   onSheet: boolean;
+  /** Which business it was for: shop, hostel or bistro (empty on older rows). */
+  business: string | null;
 };
 
 /** The last 7 days of expenses at the branch you're working at, newest first. */
-export async function listRecentExpenses(): Promise<{ branchName: string; items: RecentExpense[] } | { error: string }> {
+export async function listRecentExpenses(): Promise<{ branchName: string; branchSlug: string; items: RecentExpense[] } | { error: string }> {
   const guard = await requireEmployee("clock.listExpenses", { silent: true });
   if (!guard.ok) return { error: guard.error };
 
@@ -119,19 +127,20 @@ export async function listRecentExpenses(): Promise<{ branchName: string; items:
   const [{ data, error }, { data: branch }] = await Promise.all([
     admin
       .from("expense_entries")
-      .select("id, expense_date, category, amount, description, logged_by_name, source, sheet_synced_at, created_at")
+      .select("id, expense_date, category, amount, description, logged_by_name, source, sheet_synced_at, created_at, business")
       .eq("org_id", guard.orgId)
       .eq("branch_id", branchId)
       .gte("expense_date", addDays(bangkokToday(), -7))
       .order("expense_date", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(50),
-    admin.from("branches").select("name").eq("id", branchId).maybeSingle(),
+    admin.from("branches").select("name, slug").eq("id", branchId).maybeSingle(),
   ]);
   if (error) return { error: error.message };
 
   return {
     branchName: (branch?.name as string) ?? "",
+    branchSlug: (branch?.slug as string) ?? "",
     items: (data ?? []).map((r: any) => ({
       id: r.id as string,
       date: r.expense_date as string,
@@ -141,6 +150,7 @@ export async function listRecentExpenses(): Promise<{ branchName: string; items:
       byName: r.logged_by_name as string,
       source: r.source as "app" | "sheet",
       onSheet: !!r.sheet_synced_at,
+      business: (r.business as string) ?? null,
     })),
   };
 }

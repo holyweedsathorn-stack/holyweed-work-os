@@ -88,7 +88,7 @@ export default async function ClockPage({
     { data: myApprovals },
   ] = await Promise.all([
     getMyShiftChecklists(),
-    tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", items: [] }),
+    tab === "stock" ? listRecentExpenses() : Promise.resolve({ branchName: "", branchSlug: "", items: [] }),
     tab === "stock" ? getStockCountForm() : Promise.resolve(null),
     tab === "shift" && !me.is_maintenance ? getMyShopSales() : Promise.resolve(null),
     tab === "shift" && !me.is_maintenance ? getMyShopScore() : Promise.resolve(null),
@@ -357,7 +357,7 @@ export default async function ClockPage({
                 Couldn&apos;t load expenses: {expenses.error}
               </div>
             ) : (
-              <ExpenseForm today={today} minDate={addDays(today, -7)} branchName={expenses.branchName} recent={expenses.items} />
+              <ExpenseForm today={today} minDate={addDays(today, -7)} branchName={expenses.branchName} branchSlug={expenses.branchSlug} recent={expenses.items} />
             )}
             {stockForm && "error" in stockForm ? (
               <div className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>

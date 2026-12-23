@@ -67,6 +67,20 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   }
   if (cash + card + promptpay + delivery + hostelOta === 0) return { ok: false, error: "Enter the totals from the Silom report." };
 
+  // Hostel walk-ins: the part of Silom's cash / card / PromptPay that was
+  // hostel guests paying at the shop. Already inside those totals.
+  const walkinCash = amount(formData, "hostel_walkin_cash");
+  const walkinCard = amount(formData, "hostel_walkin_card");
+  const walkinPromptpay = amount(formData, "hostel_walkin_promptpay");
+  if (walkinCash === null || walkinCard === null || walkinPromptpay === null) {
+    return { ok: false, error: "Check the hostel walk-in amounts: numbers only, no minus signs." };
+  }
+  if (walkinCash > cash) return { ok: false, error: "Hostel walk-in cash can't be more than the Silom cash: it's part of it." };
+  if (walkinCard > card) return { ok: false, error: "Hostel walk-in card can't be more than the Silom card: it's part of it." };
+  if (walkinPromptpay > promptpay) {
+    return { ok: false, error: "Hostel walk-in PromptPay can't be more than the Silom transfer / PromptPay: it's part of it." };
+  }
+
   const countedRaw = String(formData.get("cash_counted") ?? "").trim();
   const cashCounted = countedRaw ? amount(formData, "cash_counted") : null;
   if (cashCounted === null) return { ok: false, error: "Count the cash in the drawer and enter it (without the float)." };
@@ -133,6 +147,9 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
       cash_in_bag: cashInBag,
       profit,
       hostel_ota: hostelOta,
+      hostel_walkin_cash: walkinCash,
+      hostel_walkin_card: walkinCard,
+      hostel_walkin_promptpay: walkinPromptpay,
       report_photo_path: photoPath,
       cash_photo_path: cashPhotoPath,
       notes,
@@ -257,7 +274,7 @@ export async function getLineReport(saleDate: string): Promise<{ ok: true; text:
   const [{ data: log }, { data: expenses }, { data: snap }, { data: daily }, { data: branch }, { data: bistro }] = await Promise.all([
     admin
       .from("shop_sales_log")
-      .select("cash, card, promptpay, delivery, hostel_ota, cash_in_bag, profit")
+      .select("cash, card, promptpay, delivery, hostel_ota, hostel_walkin_cash, hostel_walkin_card, hostel_walkin_promptpay, cash_in_bag, profit")
       .eq("branch_id", branchId)
       .eq("sale_date", saleDate)
       .maybeSingle(),
@@ -296,6 +313,16 @@ export async function getLineReport(saleDate: string): Promise<{ ok: true; text:
   if (transfer > 0) lines.push(`Transfer - ${fmtNum(transfer)}`);
   if (delivery > 0) lines.push(`Delivery - ${fmtNum(delivery)}`);
   if (ota > 0) lines.push(`Hostel OTA - ${fmtNum(ota)}`);
+  // Part of the cash / card / transfer above, not extra.
+  const walkin = ([
+    ["cash", n(log.hostel_walkin_cash)],
+    ["card", n(log.hostel_walkin_card)],
+    ["transfer", n(log.hostel_walkin_promptpay)],
+  ] as [string, number][]).filter(([, v]) => v > 0);
+  if (walkin.length) {
+    const sum = walkin.reduce((t, [, v]) => t + v, 0);
+    lines.push(`Hostel walk-in - ${fmtNum(sum)} (${walkin.map(([k, v]) => `${k} ${fmtNum(v)}`).join(", ")})`);
+  }
   if (grab > 0) lines.push(`GrabPay - ${fmtNum(grab)}`);
   if (lineMan > 0) lines.push(`LINE MAN - ${fmtNum(lineMan)}`);
   if (log.cash_in_bag != null) lines.push(`Cash in bag - ${fmtNum(n(log.cash_in_bag))}`);

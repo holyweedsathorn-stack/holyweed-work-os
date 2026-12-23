@@ -327,6 +327,146 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     hostelError: kpi.hostel?.error ?? null,
   };
 
+  // ------------------------------------------------- profit by business
+  // Each branch's day-to-day expenses, salaries, rent and utilities are shared
+  // between its shop and its hostel by their share of the branch's sales.
+  // Holy Bistro carries its own rent and electricity. What belongs to no one
+  // branch (management salaries, shared expenses) is its own row, so the rows
+  // add up to the whole business.
+  type UnitFact = { label: string; value: string; sub?: string };
+  type Unit = {
+    key: string;
+    label: string;
+    kind: "shop" | "hostel" | "bistro" | "shared";
+    sales: number;
+    gross: number;
+    costs: number;
+    net: number;
+    facts: UnitFact[];
+  };
+  const advancesByShop = new Map<string, number>();
+  // Expenses logged for one business go to it; the rest are shared by sales.
+  const taggedExp = new Map<string, number>();
+  const tagKey = (shop: string, business: string) => `${shop}|${business}`;
+  for (const x of kpi.expenseItems) {
+    if (x.category === "Salary advances") {
+      advancesByShop.set(x.shop, (advancesByShop.get(x.shop) ?? 0) + x.amount);
+      continue;
+    }
+    if (x.business) taggedExp.set(tagKey(x.shop, x.business), (taggedExp.get(tagKey(x.shop, x.business)) ?? 0) + x.amount);
+  }
+  const taggedFor = (shop: string, business: string) => taggedExp.get(tagKey(shop, business)) ?? 0;
+  const payrollByBranch = new Map<string, number>();
+  for (const p of people.values()) payrollByBranch.set(p.branch, (payrollByBranch.get(p.branch) ?? 0) + p.total);
+  const fixedByBranch = new Map<string, number>();
+  for (const r of fixedRows.values()) fixedByBranch.set(r.branch, (fixedByBranch.get(r.branch) ?? 0) + r.share);
+
+  const units: Unit[] = [];
+  let allocated = 0;
+  let bistroOwnExp = 0;
+  const neg = (v: number) => (v ? `−${fmtTHB(v)}` : fmtTHB(0));
+  for (const b of kpi.branches) {
+    const hs = (kpi.hostel?.byHostel ?? []).filter((h) => h.branchSlug === b.slug);
+    const hostelRev = hs.reduce((t, h) => t + h.revenue, 0);
+    const hostelComm = hs.reduce((t, h) => t + h.comm, 0);
+    const shopSales = Math.max(0, b.revenue - hostelRev);
+    const branchSales = shopSales + hostelRev;
+    const dtdAll = Math.max(0, b.expenses - (advancesByShop.get(b.name) ?? 0));
+    const tagShop = taggedFor(b.name, "shop");
+    const tagHostel = taggedFor(b.name, "hostel");
+    const tagBistro = withBistro ? taggedFor(b.name, "bistro") : 0;
+    bistroOwnExp += tagBistro;
+    // What's left untagged is shared between the shop and hostel by sales.
+    const dtd = Math.max(0, dtdAll - tagShop - tagHostel - tagBistro);
+    const pay = payrollByBranch.get(b.name) ?? 0;
+    const fix = fixedByBranch.get(b.name) ?? 0;
+    const branchCosts = dtd + tagShop + tagHostel + pay + fix;
+    allocated += branchCosts;
+    const parts: { key: string; label: string; kind: "shop" | "hostel"; sales: number; gross: number; goods: number; goodsLabel: string }[] = [];
+    // Silom's profit counts room money as profit (rooms have no stock cost) and
+    // already has the OTA commission taken off, so the shop's own gross is
+    // Silom gross + commission − room money.
+    const silomGross = b.profit ?? b.revenue - b.cost;
+    const shopGross = silomGross + hostelComm - hostelRev;
+    parts.push({ key: `shop-${b.slug}`, label: `${b.name} shop`, kind: "shop", sales: shopSales, gross: shopGross, goods: shopSales - shopGross, goodsLabel: "Cost of goods" });
+    for (const h of hs) {
+      parts.push({ key: `hostel-${h.branchSlug}`, label: h.name, kind: "hostel", sales: h.revenue, gross: h.revenue - h.comm, goods: h.comm, goodsLabel: "OTA commission" });
+    }
+    for (const u of parts) {
+      const w = branchSales > 0 ? u.sales / branchSales : parts.length ? 1 / parts.length : 0;
+      const own = u.kind === "shop" ? tagShop : tagHostel;
+      const c = { own, dtd: dtd * w, pay: pay * w, fix: fix * w };
+      const costs = c.own + c.dtd + c.pay + c.fix;
+      const net = u.gross - costs;
+      units.push({
+        key: u.key,
+        label: u.label,
+        kind: u.kind,
+        sales: r2(u.sales),
+        gross: r2(u.gross),
+        costs: r2(costs),
+        net: r2(net),
+        facts: [
+          { label: "Sales", value: fmtTHB(u.sales) },
+          { label: u.goodsLabel, value: neg(u.goods) },
+          { label: "Gross profit", value: fmtTHB(u.gross), sub: u.sales ? `${((u.gross / u.sales) * 100).toFixed(1)}% of sales` : undefined },
+          { label: "Its own expenses", value: neg(c.own), sub: `logged for ${u.label}` },
+          { label: "Other day-to-day expenses", value: neg(c.dtd), sub: `${(w * 100).toFixed(0)}% of ${b.name}'s ${fmtTHB(dtd)} not logged for one business` },
+          { label: "Salaries & incentives", value: neg(c.pay), sub: `${(w * 100).toFixed(0)}% of ${b.name}'s ${fmtTHB(pay)}` },
+          { label: "Rent & utilities", value: neg(c.fix), sub: `${(w * 100).toFixed(0)}% of ${b.name}'s ${fmtTHB(fix)}` },
+          { label: "Net profit", value: net < 0 ? neg(-net) : fmtTHB(net), sub: u.sales ? `${((net / u.sales) * 100).toFixed(1)}% of sales` : undefined },
+        ],
+      });
+    }
+  }
+  if (withBistro) {
+    allocated += bistro + bistroOwnExp;
+    const bNet = bistroSales - bistro - bistroOwnExp;
+    units.push({
+      key: "bistro",
+      label: "Holy Bistro",
+      kind: "bistro",
+      sales: r2(bistroSales),
+      gross: r2(bistroSales),
+      costs: r2(bistro + bistroOwnExp),
+      net: r2(bNet),
+      facts: [
+        { label: "Sales", value: fmtTHB(bistroSales), sub: `${loggedDays} of ${rangeDays} days logged by staff` },
+        { label: "Cost of food & drinks", value: "not recorded", sub: "so gross profit = sales" },
+        { label: "Expenses logged for the bistro", value: neg(bistroOwnExp) },
+        { label: "Rent & electricity", value: neg(bistro), sub: "Holy Bistro's own, from the Monthly report" },
+        { label: "Net profit", value: bNet < 0 ? neg(-bNet) : fmtTHB(bNet) },
+      ],
+    });
+  }
+  // Everything else: management salaries, expenses not tied to one shop.
+  const sharedCosts = Math.max(0, dayToDay + overheads - allocated);
+  if (sharedCosts > 0.5) {
+    const sharedPay = [...people.values()].filter((p) => !kpi.branches.some((b) => b.name === p.branch)).reduce((t, p) => t + p.total, 0);
+    units.push({
+      key: "shared",
+      label: "Shared costs",
+      kind: "shared",
+      sales: 0,
+      gross: 0,
+      costs: r2(sharedCosts),
+      net: r2(-sharedCosts),
+      facts: [
+        ...(sharedPay > 0 ? [{ label: "Salaries not tied to one shop", value: neg(sharedPay) }] : []),
+        { label: "Other shared costs", value: neg(Math.max(0, sharedCosts - sharedPay)), sub: "expenses logged for no one shop" },
+      ],
+    });
+  }
+  const byBusiness = {
+    units,
+    total: {
+      sales: r2(units.reduce((t, u) => t + u.sales, 0)),
+      gross: r2(units.reduce((t, u) => t + u.gross, 0)),
+      costs: r2(units.reduce((t, u) => t + u.costs, 0)),
+      net: r2(units.reduce((t, u) => t + u.net, 0)),
+    },
+  };
+
   // ------------------------------------------------------------- cash & bank
   const [{ data: accounts }, { data: txIn }, { data: fxRows }, { data: bagRows }] = await Promise.all([
     admin.from("bank_accounts").select("id, label, bank_name, role, active").eq("org_id", orgId).eq("active", true),
@@ -429,6 +569,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
     branches: scope,
     today: bangkokToday(),
     salesMix,
+    byBusiness,
     profit: {
       revenue: kpi.revenue,
       gross,

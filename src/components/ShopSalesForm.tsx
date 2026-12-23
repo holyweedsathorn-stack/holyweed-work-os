@@ -148,6 +148,7 @@ export function ShopSalesForm({
   };
   const silomTotal = num("cash") + num("card") + num("promptpay") + num("delivery") + num("hostel_ota");
   const has = (k: string) => (vals[k] ?? "").trim() !== "";
+  const walkinTotal = num("hostel_walkin_cash") + num("hostel_walkin_card") + num("hostel_walkin_promptpay");
   const drawerDiff = num("cash_counted") - num("cash");
   const coins = num("cash_counted") - num("cash_in_bag");
 
@@ -281,6 +282,23 @@ export function ShopSalesForm({
 
           <Amount name="hostel_ota" label="Hostel OTA (Silom)" hint="Only if the Silom report has a Hostel OTA line." />
 
+          {/* Most days have no walk-in guests, so this stays closed until tapped. */}
+          <details className="group rounded-[10px] px-3 py-2" style={{ border: "1px solid var(--line)" }}>
+            <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden text-[12.5px] font-semibold" style={{ color: "var(--accent)" }}>
+              <span className="group-open:hidden">+ Hostel walk-ins</span>
+              <span className="hidden group-open:inline">− Hostel walk-ins</span>
+            </summary>
+            <div className="text-[11.5px] text-inkMuted mt-1.5 mb-2">
+              Hostel guests who paid at the shop today. This money is already in the Silom figures above, so it isn't
+              added again.
+            </div>
+            <div className="grid grid-cols-3 gap-2 pb-1">
+              <Amount name="hostel_walkin_cash" label="Cash" />
+              <Amount name="hostel_walkin_card" label="Card" />
+              <Amount name="hostel_walkin_promptpay" label="PromptPay" />
+            </div>
+          </details>
+
           <Amount name="profit" label="Profit (Silom), optional" hint="From the Silom report. Left empty, the LINE report uses Silom's figure once it has synced." />
 
           <Amount
@@ -307,6 +325,12 @@ export function ShopSalesForm({
                 <span className="text-inkMuted">Silom total</span>
                 <span className="font-semibold">{baht(silomTotal)}</span>
               </div>
+              {walkinTotal > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-inkMuted">of which hostel walk-ins</span>
+                  <span className="font-semibold">{baht(walkinTotal)}</span>
+                </div>
+              )}
               {has("cash") && has("cash_counted") && (
                 <div className="flex justify-between">
                   <span className="text-inkMuted">Drawer vs. Silom cash</span>
