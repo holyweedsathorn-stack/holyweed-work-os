@@ -364,7 +364,7 @@ export function HostelStayRow({
                 <input
                   type="number"
                   min={0}
-                  step="1"
+                  step="0.01"
                   inputMode="decimal"
                   value={extAmount}
                   onChange={(e) => setExtAmount(e.target.value)}
