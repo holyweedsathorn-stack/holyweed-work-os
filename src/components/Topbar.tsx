@@ -1,5 +1,6 @@
 import { BranchSwitcher } from "./BranchSwitcher";
 import { Clock } from "./Clock";
+import { RefreshButton } from "./RefreshButton";
 
 export function Topbar({
   title,
@@ -22,6 +23,7 @@ export function Topbar({
       <div className="flex items-center gap-2 md:gap-3 no-print w-full md:w-auto overflow-x-auto">
         <BranchSwitcher current={branch} />
         <Clock />
+        <RefreshButton />
       </div>
     </div>
   );
