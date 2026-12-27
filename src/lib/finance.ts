@@ -3,7 +3,7 @@ import { fmtTHB } from "@/lib/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadShopKpi } from "@/lib/shop-kpi";
 import { loadMonthReport } from "@/lib/report-load";
-import { daysInMonth } from "@/lib/report";
+import { CARD_FEE_RATE, cardFeeOn, daysInMonth } from "@/lib/report";
 import { addDays, bangkokToday } from "@/lib/types";
 import type { ResolvedRange } from "@/lib/range";
 import { hostelsFor } from "@/lib/hostel-revenue";
@@ -15,7 +15,7 @@ import { pmsReceivables } from "@/lib/pms";
  * the numbers here match the Shop dashboard and the Monthly report:
  *
  *   Profit    sales and gross profit (Silom / staff logs, OTA commission off),
- *             minus day-to-day expenses, minus the month's salaries, rent and
+ *             minus the card machine fee, minus day-to-day expenses, minus the month's salaries, rent and
  *             utilities spread evenly over its days (the Monthly report's
  *             figures, so a part of a month gets its share).
  *   Expenses  the same costs, by category and by shop, per day.
@@ -59,7 +59,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   // ------------------------------------------------ salaries, rent, utilities
   // From the Monthly report of each month in the range, its share by days.
   const months = monthsIn(range.from, range.to);
-  const reports = await Promise.all(months.map((m) => loadMonthReport(m.month).catch(() => null)));
+  const reports = await Promise.all(months.map((m) => loadMonthReport(m.month, { withOta: false }).catch(() => null)));
   let payroll = 0;
   let fixed = 0;
   let bistro = 0;
@@ -143,7 +143,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   const dayToDay = kpi.expenseTotal - advancesInExpenses;
   const overheads = payroll + fixed + bistro;
   const gross = kpi.haveProfit ? kpi.grossProfit : kpi.revenue - kpi.cost;
-  const net = gross - dayToDay - overheads;
+  // The bank keeps this out of each card payout; Silom shows the full sale.
+  const cardFees = cardFeeOn(kpi.branches.reduce((t, b) => t + (b.pay?.card ?? 0), 0));
+  const net = gross - dayToDay - overheads - cardFees;
 
   const FIXED_LABEL: Record<string, string> = {
     rent: "Rent",
@@ -193,6 +195,13 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
           },
         ]
       : []),
+    {
+      label: "Card machine fees",
+      amount: cardFees,
+      details: kpi.branches
+        .filter((b) => (b.pay?.card ?? 0) > 0)
+        .map((b) => ({ label: b.name, sub: `${(CARD_FEE_RATE * 100).toFixed(1)}% of ${fmtTHB(b.pay!.card)} card sales`, amount: cardFeeOn(b.pay!.card) })),
+    },
   ].filter((l) => l.amount > 0);
 
   // ------------------------------------------------------------ sales mix
@@ -418,7 +427,8 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       const hostels = parts.filter((x) => x.kind === "hostel");
       const hostelShare = hostels.length > 1 ? u.sales / Math.max(1, hostels.reduce((t, x) => t + x.sales, 0)) : 1;
       const c = { own, dtd: dtd * w, pay: u.kind === "hostel" ? hostelPay * hostelShare : pay * w, fix: fix * w };
-      const costs = c.own + c.dtd + c.pay + c.fix;
+      const cardFee = u.kind === "shop" ? cardFeeOn(b.pay?.card ?? 0) : 0;
+      const costs = c.own + c.dtd + c.pay + c.fix + cardFee;
       const net = u.gross - costs;
       units.push({
         key: u.key,
@@ -438,6 +448,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
                 { label: "Other day-to-day expenses", value: neg(c.dtd), sub: `${b.name}'s expenses not logged for one business` },
                 { label: "Salaries & incentives", value: neg(c.pay), sub: `${b.name}'s shop staff (Team page: works for Shop)` },
                 { label: "Rent & utilities", value: neg(c.fix), sub: `${b.name}'s, from the Monthly report` },
+                ...(cardFee > 0
+                  ? [{ label: "Card machine fees", value: neg(cardFee), sub: `${(CARD_FEE_RATE * 100).toFixed(1)}% of ${fmtTHB(b.pay!.card)} card sales` }]
+                  : []),
               ]
             : [
                 ...(c.pay > 0 ? [{ label: "Hostel staff salaries", value: neg(c.pay), sub: "team members set to work for the hostel" }] : []),
@@ -590,8 +603,8 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   const deskPending = pending.reduce((s, p) => s + (p.ok ? p.desk.total : 0), 0);
 
   // ---------------------------------------------------------------- per day
-  // Salaries, rent and utilities spread evenly over the days, so the daily line is honest.
-  const overheadPerDay = months.length ? overheads / months.reduce((s, m) => s + m.days, 0) : 0;
+  // Salaries, rent, utilities and card fees spread evenly over the days, so the daily line is honest.
+  const overheadPerDay = months.length ? (overheads + cardFees) / months.reduce((s, m) => s + m.days, 0) : 0;
   const days = kpi.days.map((d) => {
     const g = d.profit ?? d.revenue - d.cost;
     const exp = d.expenses;
@@ -616,9 +629,10 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       hostel: kpi.hostel ?? null,
     },
     expenses: {
-      total: dayToDay + overheads,
+      total: dayToDay + overheads + cardFees,
       dayToDay,
       overheads,
+      cardFees,
       overheadLines,
       categories: kpi.expenseCats.filter((c) => c.label !== "Salary advances"),
       advances: advancesInExpenses,

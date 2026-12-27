@@ -134,6 +134,10 @@ export type MonthReport = {
   bistroCostsTotal: number;
   /** The card machine's bank fee on this month's card sales. */
   cardFees: number;
+  /** What the booking sites keep on hostel rooms (from the PMS), up to today. */
+  otaCommission: number;
+  /** Set when a hostel's commission couldn't be read, so net profit is too high. */
+  otaError: string | null;
   operatingTotal: number;
   netProfit: number;
   cashBank: CashBank;
@@ -171,6 +175,9 @@ const n = (v: unknown) => {
   const x = Number(v);
   return Number.isFinite(x) ? x : 0;
 };
+
+/** The card machine's fee on an amount of card sales. */
+export const cardFeeOn = (card: number) => Math.round(card * CARD_FEE_RATE * 100) / 100;
 
 /** "2026-07" -> "July 2026" */
 export function monthLabel(month: string) {
@@ -259,6 +266,8 @@ export function buildMonthReport(opts: {
   payroll: PayrollInput[];
   fixedCosts?: FixedCostInput[];
   bistroCosts?: BistroCostInput[];
+  otaCommission?: number;
+  otaError?: string | null;
   today?: string;
 }): MonthReport {
   const { month, branches, sales, expenses, payroll } = opts;
@@ -391,8 +400,12 @@ export function buildMonthReport(opts: {
 
   // Silom records what the customer paid; the bank keeps its fee before the
   // card machine pays out, so the fee is a cost of the month.
-  const cardFees = Math.round(combined.card * CARD_FEE_RATE * 100) / 100;
-  const operatingTotal = payrollTotal + shopExpensesTotal + fixedCostsTotal + bistroCostsTotal + cardFees;
+  const cardFees = cardFeeOn(combined.card);
+  // Room money is rung through Silom in full, so the booking sites' share is
+  // a cost too, as on the Finance page.
+  const otaCommission = opts.otaCommission ?? 0;
+  const operatingTotal =
+    payrollTotal + shopExpensesTotal + fixedCostsTotal + bistroCostsTotal + cardFees + otaCommission;
 
   // ------------------------------------------------------- cash & bank
   // Shop expenses and the whole team's salary & incentives are paid straight
@@ -440,6 +453,8 @@ export function buildMonthReport(opts: {
     bistroCostsLines,
     bistroCostsTotal,
     cardFees,
+    otaCommission,
+    otaError: opts.otaError ?? null,
     operatingTotal,
     netProfit: combined.grossProfit - operatingTotal,
     cashBank,

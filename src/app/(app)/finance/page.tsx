@@ -142,6 +142,7 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
         lines={[
           ["Day-to-day", fmtTHB(f.expenses.dayToDay)],
           ["Salaries, rent & utilities", fmtTHB(f.expenses.overheads)],
+          ...(f.expenses.cardFees > 0 ? ([["Card machine fees", fmtTHB(f.expenses.cardFees)]] as [string, string][]) : []),
         ]}
         warn={
           f.expenses.missing.length
@@ -415,6 +416,7 @@ function ProfitTab({ f }: { f: FinanceData }) {
     ["Gross profit", p.gross],
     ["Day-to-day expenses", -f.expenses.dayToDay],
     ["Salaries, rent & utilities", -f.expenses.overheads, "full month, as on the Monthly report"],
+    ...(f.expenses.cardFees > 0 ? ([["Card machine fees", -f.expenses.cardFees, "kept by the bank"]] as [string, number, string][]) : []),
     ["Net profit", p.net],
   ];
   return (
@@ -422,13 +424,13 @@ function ProfitTab({ f }: { f: FinanceData }) {
       <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4 mb-3.5">
         <Kpi label="Sales" value={fmtTHB(p.revenue)} />
         <Kpi label="Gross profit" value={fmtTHB(p.gross)} sub={`${pct(p.grossMargin)} margin`} color="var(--good)" />
-        <Kpi label="All costs" value={fmtTHB(f.expenses.total)} sub="expenses, salaries, rent, utilities" color="var(--warning)" />
+        <Kpi label="All costs" value={fmtTHB(f.expenses.total)} sub="expenses, salaries, rent, utilities, card fees" color="var(--warning)" />
         <Kpi label="Net profit" value={money(p.net)} sub={`${pct(p.netMargin)} of sales`} color={p.net >= 0 ? "var(--good)" : "var(--critical)"} />
       </div>
       <div className="grid gap-3.5 grid-cols-1 lg:grid-cols-[3fr_2fr] items-start">
         <div className="card">
           <h3 className="font-display text-[15px] font-semibold">Profit per day</h3>
-          <p className="text-[12px] text-inkMuted mb-2">Net spreads the month's salaries, rent and utilities evenly over the days shown.</p>
+          <p className="text-[12px] text-inkMuted mb-2">Net spreads the month's salaries, rent, utilities and card fees evenly over the days shown.</p>
           <Legend items={[["Gross profit", "var(--good)"], ["Net profit", "var(--accent2)"]]} />
           <LineChart
             area
