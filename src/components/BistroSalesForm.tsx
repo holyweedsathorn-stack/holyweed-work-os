@@ -4,6 +4,10 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { recordBistroSales } from "@/app/clock/bistro-sales-actions";
 import { DateInput } from "@/components/DateInput";
+import { shrinkPhoto } from "@/lib/shrink-photo";
+import { BISTRO_SALES_MAX_PHOTOS } from "@/lib/shop-sales";
+
+type Picked = { file: File; url: string };
 
 function bangkokToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
@@ -57,6 +61,20 @@ export function BistroSalesForm() {
   const [grab, setGrab] = useState("");
   const [lineMan, setLineMan] = useState("");
   const [notes, setNotes] = useState("");
+  const [photos, setPhotos] = useState<Picked[]>([]);
+
+  function addPhotos(list: FileList | null) {
+    const files = Array.from(list ?? []);
+    if (!files.length) return;
+    const room = BISTRO_SALES_MAX_PHOTOS - photos.length;
+    setError(files.length > room ? `Up to ${BISTRO_SALES_MAX_PHOTOS} photos. The extra ones weren't added.` : null);
+    setPhotos([...photos, ...files.slice(0, room).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  }
+
+  function removePhoto(url: string) {
+    URL.revokeObjectURL(url);
+    setPhotos((prev) => prev.filter((p) => p.url !== url));
+  }
 
   function reset() {
     setSaleDate(bangkokToday());
@@ -65,6 +83,8 @@ export function BistroSalesForm() {
     setGrab("");
     setLineMan("");
     setNotes("");
+    photos.forEach((p) => URL.revokeObjectURL(p.url));
+    setPhotos([]);
   }
 
   function submit() {
@@ -79,6 +99,14 @@ export function BistroSalesForm() {
       return;
     }
     start(async () => {
+      let form: FormData | null = null;
+      if (photos.length) {
+        form = new FormData();
+        for (const p of photos) {
+          const small = await shrinkPhoto(p.file);
+          form.append("photo", small ? new File([small], "photo.jpg", { type: "image/jpeg" }) : p.file);
+        }
+      }
       const res = await recordBistroSales({
         saleDate,
         cash: cashN,
@@ -86,7 +114,8 @@ export function BistroSalesForm() {
         grab: grabN,
         lineMan: lineManN,
         notes,
-      });
+        photos: form,
+      }).catch(() => ({ ok: false as const, error: "That didn't send. Check your connection and try again." }));
       if (!res.ok) {
         setError(res.error);
         return;
@@ -167,6 +196,70 @@ export function BistroSalesForm() {
               style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
             />
           </label>
+
+          <div className="text-[12px] font-semibold text-inkSecondary">
+            Photos (optional)
+            {photos.length < BISTRO_SALES_MAX_PHOTOS && (
+              <div className="flex gap-2 mt-1.5">
+                <label
+                  className="flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold"
+                  style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
+                >
+                  📷 Take photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      addPhotos(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <label
+                  className="flex-1 text-center cursor-pointer rounded-[9px] border px-3 py-2.5 text-[13.5px] font-semibold"
+                  style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
+                >
+                  🖼️ Upload photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      addPhotos(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+            <span className="block text-[11.5px] font-normal text-inkMuted mt-1">
+              Up to {BISTRO_SALES_MAX_PHOTOS}: sales report, counted cash, Grab or LINE MAN screen. If this day already has
+              photos, new ones replace them.
+            </span>
+            {photos.length > 0 && (
+              <div className="flex gap-2 flex-wrap mt-2">
+                {photos.map((p, i) => (
+                  <div key={p.url} className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={p.url} alt={`Photo ${i + 1}`} className="w-20 h-20 rounded-[9px] object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => removePhoto(p.url)}
+                      disabled={working}
+                      aria-label={`Remove photo ${i + 1}`}
+                      className="absolute -top-2 -right-2 w-7 h-7 rounded-full text-[13px] font-bold text-white"
+                      style={{ background: "var(--ink)" }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="flex gap-2">
             <button

@@ -1,6 +1,9 @@
 /** Private storage bucket for photos of Silom's end-of-day report. */
 export const SHOP_SALES_BUCKET = "shop-sales-reports";
 
+/** Most photos kept with one Holy Bistro sales day. */
+export const BISTRO_SALES_MAX_PHOTOS = 4;
+
 /** How far back staff may log or correct a day (catching up a missed night). */
 export const SHOP_SALES_MAX_DAYS_BACK = 7;
 
