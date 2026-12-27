@@ -310,6 +310,12 @@ function CardCard({ data }: { data: MoneyCheckData }) {
           {data.card.payout > data.card.silomCard
             ? `The card machine paid out ${fmtTHB(data.card.payout - data.card.silomCard)} more than Silom recorded as card, before the fee. Some card payments were probably rung up as cash or PromptPay in Silom, so ask staff to pick Card in Silom whenever the customer pays on the machine.`
             : "That's in line with the bank's fee."}
+          {data.card.splitMissing.length > 0 &&
+            ` Left out of the total: ${data.card.splitMissing.map((d) => fmtDateBKK(d)).join(", ")}, which ${
+              data.card.splitMissing.length === 1 ? "was" : "were"
+            } imported without Silom's cash / card / PromptPay split. Import ${
+              data.card.splitMissing.length === 1 ? "that day" : "those days"
+            } again on Import sales.`}
         </div>
       )}
       {data.card.days.length === 0 ? (
@@ -329,14 +335,23 @@ function CardCard({ data }: { data: MoneyCheckData }) {
             {data.card.days.map((d) => {
               const less = d.silomCard > 0 ? 1 - d.payout / d.silomCard : null;
               const odd = less == null || less < 0 || less > 0.04;
+              const noSplit = d.splitMissing.length > 0;
               return (
                 <tr key={d.date} style={{ borderTop: "1px solid var(--line)" }}>
-                  <td className="py-1.5 num">{fmtDateBKK(d.date)}</td>
+                  <td className="py-1.5 num">
+                    {d.paidOn.map((p) => fmtDateBKK(p)).join(" + ")}
+                    {d.paidOn.length > 1 && !noSplit && <div className="text-[11px] text-inkMuted">paid in {d.paidOn.length} parts</div>}
+                  </td>
                   <td className="py-1.5 num text-inkMuted">{fmtCovers(d.covers)}</td>
                   <td className="py-1.5 num text-right">{fmtTHB(d.payout)}</td>
                   <td className="py-1.5 num text-right">{fmtTHB(d.silomCard)}</td>
-                  <td className="py-1.5 num text-right font-semibold" style={{ color: odd ? "var(--critical)" : "var(--good)" }}>
-                    {less == null
+                  <td
+                    className="py-1.5 num text-right font-semibold"
+                    style={{ color: noSplit ? "var(--warning)" : odd ? "var(--critical)" : "var(--good)" }}
+                  >
+                    {noSplit
+                      ? `Silom split missing for ${d.splitMissing.map((x) => fmtDateBKK(x)).join(", ")}`
+                      : less == null
                       ? `+${fmtTHB(d.payout)} not in Silom`
                       : odd
                         ? `${d.payout > d.silomCard ? "+" : "−"}${fmtTHB(Math.abs(d.payout - d.silomCard))}`
@@ -348,6 +363,12 @@ function CardCard({ data }: { data: MoneyCheckData }) {
           </tbody>
         </table>
       )}
+      <p className="text-[12px] text-inkMuted mt-3">
+        <b>Why the fee changes:</b> the bank charges a different rate for each kind of card. Thai debit cards cost the
+        least (about 1.5%), Thai credit cards more, and foreign Visa / Mastercard cards the most (about 3%+), plus 7% VAT
+        on the fee. A payout with mostly tourists&apos; cards shows a higher fee than one with mostly Thai cards. The
+        exact rate per card type is on the card machine&apos;s settlement slip or SCB&apos;s merchant fee schedule.
+      </p>
     </div>
   );
 }

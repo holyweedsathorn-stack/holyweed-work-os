@@ -38,12 +38,17 @@ export type CardDay = {
   payout: number;
   silomCard: number; // Silom card sales the payout covers
   covers: string; // "18 Dec" or "15–17 Dec"
+  /** Payout dates added together in this row: one day's sales paid in parts. */
+  paidOn: string[];
+  /** Sales days in this row whose Silom payment split (cash/card/...) wasn't imported. */
+  splitMissing: string[];
 };
 
 export type MoneyCheckData = {
   out: MoneyRow[];
   inn: MoneyRow[];
-  card: { days: CardDay[]; payout: number; silomCard: number };
+  /** Totals leave out rows with a missing Silom payment split. */
+  card: { days: CardDay[]; payout: number; silomCard: number; splitMissing: string[] };
   accounts: { id: string; label: string; role: string | null; last: string | null }[];
 };
 
@@ -209,21 +214,34 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
     const from = addDays(payouts[0].date, -10);
     const to = addDays(payouts[payouts.length - 1].date, -2);
     const sales = await all<any>((f, t) =>
-      admin.from("sales_daily").select("sale_date, card").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to).range(f, t)
+      admin
+        .from("sales_daily")
+        .select("sale_date, cash, card, promptpay, delivery")
+        .eq("org_id", orgId)
+        .gte("sale_date", from)
+        .lte("sale_date", to)
+        .range(f, t)
     );
     const cardByDay = new Map<string, number>();
-    for (const s of sales) cardByDay.set(s.sale_date, (cardByDay.get(s.sale_date) ?? 0) + (Number(s.card) || 0));
+    // A day imported with only its total (no cash / card / PromptPay split)
+    // has unknown card sales, not zero.
+    const noSplit = new Set<string>();
+    for (const s of sales) {
+      cardByDay.set(s.sale_date, (cardByDay.get(s.sale_date) ?? 0) + (Number(s.card) || 0));
+      if (s.cash == null && s.card == null && s.promptpay == null && s.delivery == null) noSplit.add(s.sale_date);
+    }
     // Payouts on the same date are added together.
     const byDate = new Map<string, number>();
     for (const p of payouts) byDate.set(p.date, (byDate.get(p.date) ?? 0) + p.amount);
     const dates = [...byDate.keys()].sort();
     const covered = new Map<string, string[]>(dates.map((d) => [d, []]));
     const silom = new Map<string, number>(dates.map((d) => [d, 0]));
+    const missing = new Map<string, string[]>(dates.map((d) => [d, []]));
     // Before the first payout, only the day it most likely covers counts:
     // earlier days were paid out before this statement starts.
     const firstStart = addDays(dates[0], -2);
     for (const [day, amt] of [...cardByDay.entries()].sort()) {
-      if (amt <= 0 || day < addDays(firstStart, -3)) continue;
+      if ((amt <= 0 && !noSplit.has(day)) || day < addDays(firstStart, -3)) continue;
       const due = addDays(day, 2);
       const target = dates.find((d) => d >= due);
       if (!target) continue;
@@ -231,25 +249,81 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
       if (target === dates[0] && day < addDays(dates[0], -4)) continue;
       covered.get(target)!.push(day);
       silom.set(target, silom.get(target)! + amt);
+      if (noSplit.has(day)) missing.get(target)!.push(day);
     }
-    days = dates.map((d) => {
-      const c = covered.get(d)!;
+    type Draft = { dates: string[]; payout: number; silom: number; covered: string[]; missing: string[] };
+    const drafts: Draft[] = dates.map((d) => ({
+      dates: [d],
+      payout: byDate.get(d)!,
+      silom: silom.get(d)!,
+      covered: covered.get(d)!,
+      missing: missing.get(d)!,
+    }));
+    // The machine sometimes pays one day's sales in two parts on
+    // neighbouring days (payments after its cut-off time come a day later).
+    // A payout with no sales of its own is added to the payout next to it.
+    for (let i = 0; i < drafts.length; i++) {
+      const d = drafts[i];
+      if (d.covered.length) continue;
+      const next = drafts[i + 1];
+      const prev = drafts[i - 1];
+      const near = (a: Draft | undefined) =>
+        a && Math.abs(Date.parse(a.dates[0]) - Date.parse(d.dates[0])) <= 2 * 86400000;
+      const into = near(next) ? next : near(prev) ? prev : null;
+      if (!into) continue;
+      into.dates = [...d.dates, ...into.dates].sort();
+      into.payout += d.payout;
+      drafts.splice(i, 1);
+      i--;
+    }
+    // A day without its Silom split can't be placed exactly, so payouts next
+    // to it that don't line up are put in the same row, to be checked once
+    // that day is imported again.
+    const odd = (d: Draft) => {
+      if (d.missing.length || d.silom <= 0) return true;
+      const fee = 1 - d.payout / d.silom;
+      return fee < 0 || fee > 0.04;
+    };
+    for (let i = 0; i < drafts.length; i++) {
+      const d = drafts[i];
+      if (!d.missing.length) continue;
+      const absorb = (j: number) => {
+        const o = drafts[j];
+        d.dates = [...d.dates, ...o.dates].sort();
+        d.payout += o.payout;
+        d.silom += o.silom;
+        d.covered = [...d.covered, ...o.covered].sort();
+        d.missing = [...d.missing, ...o.missing].sort();
+        drafts.splice(j, 1);
+      };
+      while (i + 1 < drafts.length && odd(drafts[i + 1])) absorb(i + 1);
+      while (i > 0 && odd(drafts[i - 1])) {
+        absorb(i - 1);
+        i--;
+      }
+    }
+    days = drafts.map((d) => {
+      const c = d.covered;
       return {
-        date: d,
-        payout: byDate.get(d)!,
-        silomCard: silom.get(d)!,
+        date: d.dates[d.dates.length - 1],
+        payout: d.payout,
+        silomCard: d.silom,
         covers: c.length === 0 ? "" : c.length === 1 ? c[0] : `${c[0]}|${c[c.length - 1]}`,
+        paidOn: d.dates,
+        splitMissing: d.missing,
       };
     });
   }
+  const complete = days.filter((d) => d.splitMissing.length === 0);
 
   return {
     out: rows.filter((r) => r.direction === "out"),
     inn: rows.filter((r) => r.direction === "in"),
     card: {
       days: days.reverse(),
-      payout: days.reduce((t, d) => t + d.payout, 0),
-      silomCard: days.reduce((t, d) => t + d.silomCard, 0),
+      payout: complete.reduce((t, d) => t + d.payout, 0),
+      silomCard: complete.reduce((t, d) => t + d.silomCard, 0),
+      splitMissing: days.flatMap((d) => d.splitMissing).sort(),
     },
     accounts,
   };
