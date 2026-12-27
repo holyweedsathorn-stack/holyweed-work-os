@@ -24,7 +24,16 @@ export type SalesTotals = {
   cash: number;
   /** Card + PromptPay + delivery-app payments, which settle straight to the bank. */
   electronic: number;
+  /** Payments on the card machine (Silom's "Credit" column), before the bank's fee. */
+  card: number;
 };
+
+/**
+ * Share of each card payment the card machine's bank keeps. Matching the
+ * machine's payouts with Silom's card sales (Money check) gives 1.6-3.4% a
+ * payout, about 2.6% overall. PromptPay has no fee.
+ */
+export const CARD_FEE_RATE = 0.026;
 
 export type BranchSales = SalesTotals & {
   branchId: string;
@@ -123,6 +132,8 @@ export type MonthReport = {
   bistroCosts: { rent: number; electricity: number };
   bistroCostsLines: BistroCostInput[];
   bistroCostsTotal: number;
+  /** The card machine's bank fee on this month's card sales. */
+  cardFees: number;
   operatingTotal: number;
   netProfit: number;
   cashBank: CashBank;
@@ -207,6 +218,7 @@ const emptyTotals = (): SalesTotals => ({
   daysWithSales: 0,
   cash: 0,
   electronic: 0,
+  card: 0,
 });
 
 export type BranchRow = { id: string; name: string; slug: string };
@@ -292,6 +304,7 @@ export function buildMonthReport(opts: {
     } else {
       t.cash += n(row.cash);
       t.electronic += n(row.card) + n(row.promptpay) + n(row.delivery);
+      t.card += n(row.card);
     }
   }
 
@@ -307,6 +320,7 @@ export function buildMonthReport(opts: {
     a.bills += b.bills;
     a.cash += b.cash;
     a.electronic += b.electronic;
+    a.card += b.card;
     return a;
   }, emptyTotals());
   combined.daysWithSales = Math.max(0, ...branchSales.map((b) => b.daysWithSales));
@@ -375,7 +389,10 @@ export function buildMonthReport(opts: {
   }
   const bistroCostsTotal = bistroCosts.rent + bistroCosts.electricity;
 
-  const operatingTotal = payrollTotal + shopExpensesTotal + fixedCostsTotal + bistroCostsTotal;
+  // Silom records what the customer paid; the bank keeps its fee before the
+  // card machine pays out, so the fee is a cost of the month.
+  const cardFees = Math.round(combined.card * CARD_FEE_RATE * 100) / 100;
+  const operatingTotal = payrollTotal + shopExpensesTotal + fixedCostsTotal + bistroCostsTotal + cardFees;
 
   // ------------------------------------------------------- cash & bank
   // Shop expenses and the whole team's salary & incentives are paid straight
@@ -386,7 +403,7 @@ export function buildMonthReport(opts: {
   // Rent and utilities -- the branches' and Holy Bistro's -- are paid
   // straight from the company bank account.
   const bankPaidOut = fixedCostsTotal + bistroCostsTotal;
-  const bankNetThisMonth = combined.electronic - bankPaidOut;
+  const bankNetThisMonth = combined.electronic - cardFees - bankPaidOut;
 
   const cashBank: CashBank = {
     cashCollected: combined.cash,
@@ -422,6 +439,7 @@ export function buildMonthReport(opts: {
     bistroCosts,
     bistroCostsLines,
     bistroCostsTotal,
+    cardFees,
     operatingTotal,
     netProfit: combined.grossProfit - operatingTotal,
     cashBank,
