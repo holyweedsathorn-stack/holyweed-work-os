@@ -122,8 +122,12 @@ export default async function ReconciliationPage() {
   // branch's id; one tagged "shared" (branch_id null -- the account serves
   // more than one branch and nothing in the bank data says which) keys on
   // the SHARED_ACCOUNT bucket instead.
+  // Only the account customers pay into counts as sales: money moved into the
+  // business payments account isn't shop takings, even if it was tagged so.
+  const incomingIds = new Set(((accounts ?? []) as { id: string; role?: string | null }[]).filter((a) => a.role === "incoming").map((a) => a.id));
+  const isIncoming = (t: BankTxnRow) => incomingIds.size === 0 || incomingIds.has(t.bank_account_id);
   const bankByDayBranch = new Map<string, number>();
-  const posTxns = txns.filter((t) => t.category === "pos_sale");
+  const posTxns = txns.filter((t) => t.category === "pos_sale" && isIncoming(t));
   for (const t of posTxns) {
     const key = `${comparisonDateFor(t)}|${t.branch_id ?? SHARED_ACCOUNT}`;
     bankByDayBranch.set(key, (bankByDayBranch.get(key) ?? 0) + t.amount);
@@ -132,7 +136,8 @@ export default async function ReconciliationPage() {
   // POS side: sales_daily.promptpay for whatever date range the statement
   // actually covers -- comparing against total revenue would be wrong,
   // since cash and card sales never touch this bank account.
-  const dates = txns.map((t) => t.txn_date);
+  // ...and only for the dates that account's statements cover.
+  const dates = txns.filter(isIncoming).map((t) => t.txn_date);
   const minDate = dates.length ? dates.reduce((a, b) => (a < b ? a : b)) : null;
   const maxDate = dates.length ? dates.reduce((a, b) => (a > b ? a : b)) : null;
 
@@ -298,6 +303,16 @@ export default async function ReconciliationPage() {
     .map(([key, g]) => ({ month: key.split("|")[0], ...g }))
     .sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : b.total - a.total));
 
+  // Hostel OTA bookings rung up as PromptPay in Silom show as a Sathorn
+  // PromptPay total with satang (customers' PromptPay is whole baht). That
+  // money arrives later as an OTA payout, never as PromptPay, so those days
+  // read short. Flag them so the difference is explained.
+  const sathornId = (branches ?? []).find((b) => b.slug === "sathorn")?.id;
+  const otaLikelyOn = (date: string) => {
+    const pp = sathornId ? posSalesByDayBranch.get(`${date}|${sathornId}`) : undefined;
+    return pp != null && Math.abs(pp - Math.round(pp)) > 0.001 ? pp : null;
+  };
+
   const comparisonRows = [...allKeys]
     .map((key) => {
       const [date, branchId] = key.split("|");
@@ -312,6 +327,7 @@ export default async function ReconciliationPage() {
         bank,
         pos,
         diff: bank - pos,
+        otaLikelyPos: otaLikelyOn(date),
       };
     })
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -319,16 +335,20 @@ export default async function ReconciliationPage() {
   // One row per calendar month: sum the (already shared-account-only) daily
   // rows above so the net over/under for July, August, etc. reads at a
   // glance instead of having to add up ~30 daily +/- figures by eye.
-  const monthlyTotals = new Map<string, { bank: number; pos: number }>();
+  const monthlyTotals = new Map<string, { bank: number; pos: number; otaDays: number; otaDiff: number }>();
   for (const r of comparisonRows) {
     const month = r.date.slice(0, 7); // "YYYY-MM"
-    const m = monthlyTotals.get(month) ?? { bank: 0, pos: 0 };
+    const m = monthlyTotals.get(month) ?? { bank: 0, pos: 0, otaDays: 0, otaDiff: 0 };
     m.bank += r.bank;
     m.pos += r.pos;
+    if (r.otaLikelyPos != null) {
+      m.otaDays += 1;
+      m.otaDiff += r.bank - r.pos;
+    }
     monthlyTotals.set(month, m);
   }
   const monthlyRows = [...monthlyTotals.entries()]
-    .map(([month, { bank, pos }]) => ({ month, bank, pos, diff: bank - pos }))
+    .map(([month, { bank, pos, otaDays, otaDiff }]) => ({ month, bank, pos, diff: bank - pos, otaDays, otaDiff }))
     .sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0));
 
   // Every transaction on the account, in the order the bank itself applied

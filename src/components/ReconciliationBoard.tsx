@@ -26,6 +26,8 @@ type ComparisonRow = {
   bank: number;
   pos: number;
   diff: number;
+  /** Sathorn's PromptPay that day, when it has satang: likely includes hostel OTA bookings. */
+  otaLikelyPos?: number | null;
 };
 
 type MonthlyRow = {
@@ -33,6 +35,8 @@ type MonthlyRow = {
   bank: number;
   pos: number;
   diff: number;
+  otaDays?: number;
+  otaDiff?: number;
 };
 
 type HostelComparisonRow = {
@@ -263,7 +267,8 @@ function MonthlyCard({ rows }: { rows: MonthlyRow[] }) {
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold mb-1">Bank vs. POS, by month</h3>
       <p className="text-[12.5px] text-inkMuted mb-4">
-        Same comparison as below, added up per month so the net over/under reads at a glance.
+        PromptPay that reached the money-in account vs. PromptPay recorded in Silom. <b>+</b> means the bank got more
+        than Silom shows, <b>−</b> means less.
       </p>
       <table className="w-full text-[12.5px] border-collapse">
         <thead>
@@ -288,12 +293,26 @@ function MonthlyCard({ rows }: { rows: MonthlyRow[] }) {
                 >
                   {r.diff > 0 ? "+" : ""}
                   {fmtTHB(r.diff)}
+                  {!!r.otaDays && (
+                    <div className="text-[11px] font-medium" style={{ color: "var(--ink-secondary)" }}>
+                      {fmtTHB(r.otaDiff ?? 0)} on {r.otaDays} hostel OTA {r.otaDays === 1 ? "day" : "days"} · rest{" "}
+                      {r.diff - (r.otaDiff ?? 0) > 0 ? "+" : ""}
+                      {fmtTHB(r.diff - (r.otaDiff ?? 0))}
+                    </div>
+                  )}
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      {rows.some((r) => r.otaDays) && (
+        <p className="text-[11.5px] text-inkMuted mt-3 mb-0">
+          <b>Hostel OTA day</b>: Sathorn&apos;s PromptPay in Silom has satang, so it most likely includes hostel OTA
+          bookings rung up as PromptPay. That money comes later as an OTA payout, not PromptPay, so these days read
+          short. From now on, ring OTA bookings as <b>Hostel OTA</b> in Silom.
+        </p>
+      )}
     </div>
   );
 }
@@ -718,8 +737,9 @@ function ComparisonCard({
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold mb-1">Bank vs. POS, by day</h3>
       <p className="text-[12.5px] text-inkMuted mb-4">
-        Bank deposits tagged as POS sale vs. that branch's PromptPay sales recorded in Silom for the same day — not
-        total revenue, since cash and card sales never hit this account.
+        PromptPay into the money-in account vs. PromptPay recorded in Silom (both shops and Holy Bistro, which share
+        one QR) for the same day. Small ± that cancel out from day to day are usually late-night payments landing on
+        the next date.
         {startDate && (
           <>
             {" "}
@@ -739,7 +759,6 @@ function ComparisonCard({
             <thead>
               <tr className="text-left text-inkMuted text-[11px] uppercase tracking-wide">
                 <th className="pb-2 font-semibold">Date</th>
-                <th className="pb-2 font-semibold">Branch</th>
                 <th className="pb-2 font-semibold text-right">Bank</th>
                 <th className="pb-2 font-semibold text-right">POS (PromptPay)</th>
                 <th className="pb-2 font-semibold text-right">Difference</th>
@@ -751,17 +770,6 @@ function ComparisonCard({
                 return (
                   <tr key={`${r.date}|${r.branchId}`} style={{ borderTop: "1px solid var(--line)" }}>
                     <td className="py-1.5 num">{fmtDateBKK(r.date)}</td>
-                    <td className="py-1.5">
-                      <span
-                        className="chip"
-                        style={{
-                          background: r.branchSlug ? `var(--${r.branchSlug}-soft)` : "var(--surface-2)",
-                          color: r.branchSlug ? `var(--${r.branchSlug})` : "var(--ink-secondary)",
-                        }}
-                      >
-                        {r.branchName}
-                      </span>
-                    </td>
                     <td className="py-1.5 num text-right">{fmtTHB(r.bank)}</td>
                     <td className="py-1.5 num text-right">{fmtTHB(r.pos)}</td>
                     <td
@@ -770,6 +778,11 @@ function ComparisonCard({
                     >
                       {r.diff > 0 ? "+" : ""}
                       {fmtTHB(r.diff)}
+                      {r.otaLikelyPos != null && (
+                        <div className="text-[10.5px] font-medium whitespace-nowrap" style={{ color: "var(--ink-secondary)" }}>
+                          hostel OTA day
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
