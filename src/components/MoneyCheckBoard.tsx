@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { saveTxnCheck, clearTxnCheck } from "@/app/(app)/money-check/actions";
 import type { MoneyCheckData, MoneyRow, CheckStatus } from "@/lib/money-check";
 import { fmtTHB, fmtDateBKK } from "@/lib/types";
@@ -140,7 +139,6 @@ function Tile(p: { on: boolean; onClick: () => void; title: string; value: strin
 }
 
 function Row({ r, slipUrl }: { r: MoneyRow; slipUrl?: string }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -157,7 +155,6 @@ function Row({ r, slipUrl }: { r: MoneyRow; slipUrl?: string }) {
       if (!res.ok) setErr(res.error);
       else {
         setFile(null);
-        router.refresh();
       }
     });
   }
@@ -268,8 +265,7 @@ function Row({ r, slipUrl }: { r: MoneyRow; slipUrl?: string }) {
                   start(async () => {
                     const res = await clearTxnCheck(r.id);
                     if (!res.ok) setErr(res.error);
-                    else router.refresh();
-                  })
+                                })
                 }
                 className="rounded-[9px] px-3 py-2 text-[12.5px] font-semibold border"
                 style={{ borderColor: "var(--line-strong)" }}
@@ -364,10 +360,9 @@ function CardCard({ data }: { data: MoneyCheckData }) {
         </table>
       )}
       <p className="text-[12px] text-inkMuted mt-3">
-        <b>Why the fee changes:</b> the bank charges a different rate for each kind of card. Thai debit cards cost the
-        least (about 1.5%), Thai credit cards more, and foreign Visa / Mastercard cards the most (about 3%+), plus 7% VAT
-        on the fee. A payout with mostly tourists&apos; cards shows a higher fee than one with mostly Thai cards. The
-        exact rate per card type is on the card machine&apos;s settlement slip or SCB&apos;s merchant fee schedule.
+        <b>Why the fee changes:</b> banks usually charge a different rate for each kind of card, and foreign cards
+        normally cost more than Thai ones, so the fee depends on which cards were used that day. The exact rates are in
+        your SCB card machine agreement or on its settlement slip.
       </p>
     </div>
   );

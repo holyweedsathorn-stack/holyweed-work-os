@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { copyWeekForward, clearWeek, setRequirement } from "@/app/(app)/schedule/actions";
 import type { Branch } from "@/lib/types";
 import { orderedTypes, type ShiftCode, type ShiftRequirement, type ShiftType } from "@/lib/shifts";
@@ -17,7 +16,6 @@ export function ScheduleControls({
   types: ShiftType[];
   requirements: ShiftRequirement[];
 }) {
-  const router = useRouter();
   const [working, start] = useTransition();
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -38,7 +36,6 @@ export function ScheduleControls({
             `Copied ${res.copied} shift${res.copied === 1 ? "" : "s"} into next week` +
             (res.skipped ? `, left ${res.skipped} already there alone.` : "."),
         });
-        router.refresh();
       }
     });
   }
@@ -51,7 +48,6 @@ export function ScheduleControls({
       if (!res.ok) setMsg({ tone: "bad", text: res.error });
       else {
         setMsg({ tone: "ok", text: "Week cleared." });
-        router.refresh();
       }
     });
   }
@@ -61,7 +57,6 @@ export function ScheduleControls({
     start(async () => {
       const res = await setRequirement(branchId, code, n);
       if (!res.ok) setMsg({ tone: "bad", text: res.error });
-      else router.refresh();
     });
   }
 

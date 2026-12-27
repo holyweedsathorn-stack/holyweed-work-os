@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getAuthContext } from "@/lib/auth-context";
 import { ClockButton } from "@/components/ClockButton";
+import { RefreshButton } from "@/components/RefreshButton";
 import { StaffTasks, type OneOffTask } from "@/components/StaffTasks";
 import { RequestForm } from "@/components/RequestForm";
 import { ReceivedItemForm } from "@/components/ReceivedItemForm";
@@ -223,6 +224,7 @@ export default async function ClockPage({
               Management
             </Link>
           )}
+          <RefreshButton />
           <form action={signOut}>
             <button type="submit" className="text-[12px] text-inkMuted underline">
               Sign out
