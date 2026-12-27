@@ -209,11 +209,15 @@ export function HostelCheckinForm({
       // checkInGuest ever runs, so it shows up as a hard page-load error
       // instead of the friendly one below -- compressing first is what
       // keeps check-in working on an ordinary phone photo.
-      const passportFiles = formData.getAll("passport_photos").filter((f): f is File => f instanceof File);
+      const passportFiles = formData.getAll("passport_photos").filter((f): f is File => f instanceof File && f.size > 0);
+      const passportsForLine: File[] = [];
       if (passportFiles.length > 0) {
         const compressed = await Promise.all(passportFiles.map((f) => compressImage(f)));
         formData.delete("passport_photos");
-        for (const f of compressed) formData.append("passport_photos", f);
+        compressed.forEach((f, i) => {
+          formData.append("passport_photos", f);
+          passportsForLine.push(f instanceof File ? f : new File([f], `passport-${i + 1}.jpg`, { type: "image/jpeg" }));
+        });
       }
       const keyFile = formData.get("room_key_photo");
       let keyForLine: File | null = null;
@@ -231,10 +235,12 @@ export function HostelCheckinForm({
       reset();
       setSent(true);
       setOpen(false);
-      // Report to the LINE group with the room key photo. Passport photos stay
-      // in the app only (guest ID data).
+      // Report to the LINE group with the passport and room key photos (the
+      // owner asked for both; the group should only hold staff who need them).
+      const lineFiles = [...passportsForLine, ...(keyForLine ? [keyForLine] : [])];
       requestLineShare({
-        files: keyForLine ? [keyForLine] : [],
+        files: lineFiles,
+        labels: [...passportsForLine.map((_, i) => (passportsForLine.length > 1 ? `Passport ${i + 1}` : "Passport")), ...(keyForLine ? ["Room key"] : [])],
         text: res.shareText,
         title: "Checked in ✅ Now send it to the LINE report group.",
       });
