@@ -72,7 +72,13 @@ function toIsoDate(ddmmyy: string): string {
   return `20${yy}-${mm}-${dd}`;
 }
 
+type PositionedLine = { page: number; y: number; text: string };
+
 async function extractLines(data: Uint8Array, password?: string): Promise<string[]> {
+  return (await extractPositionedLines(data, password)).map((l) => l.text);
+}
+
+async function extractPositionedLines(data: Uint8Array, password?: string): Promise<PositionedLine[]> {
   let doc;
   try {
     doc = await getDocument({ data, password: password || undefined }).promise;
@@ -90,7 +96,7 @@ async function extractLines(data: Uint8Array, password?: string): Promise<string
     );
   }
 
-  const allLines: string[] = [];
+  const allLines: PositionedLine[] = [];
   for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
     const page = await doc.getPage(pageNum);
     const content = await page.getTextContent();
@@ -110,7 +116,7 @@ async function extractLines(data: Uint8Array, password?: string): Promise<string
         .join(" ")
         .replace(/\s+/g, " ")
         .trim();
-      if (line) allLines.push(line);
+      if (line) allLines.push({ page: pageNum, y, text: line });
     }
   }
   return allLines;
@@ -148,7 +154,12 @@ export async function parseBankStatementPdf(
   buf: Buffer,
   password?: string
 ): Promise<ParsedStatement> {
-  const lines = await extractLines(new Uint8Array(buf), password);
+  const positioned = await extractPositionedLines(new Uint8Array(buf), password);
+  // SCB's "Historical Statement" has its own layout.
+  if (positioned.some((l) => /^Historical Statement$/.test(l.text)) && positioned.some((l) => /Account No\./.test(l.text))) {
+    return parseScbStatement(positioned);
+  }
+  const lines = positioned.map((l) => l.text);
 
   const periodRaw = extractField(lines, /^Statement Period\s+(\d{2}\/\d{2}\/\d{2}\s+to\s+\d{2}\/\d{2}\/\d{2})/);
   let periodStart: string | null = null;
@@ -235,7 +246,7 @@ export async function parseBankStatementPdf(
 
   if (transactions.length === 0) {
     throw new StatementParseError(
-      "Couldn't find any transactions in that PDF -- it may not be a Krungthai account statement, or the layout has changed.",
+      "Couldn't find any transactions in that PDF -- it may not be a Krungthai Account Statement or an SCB Historical Statement, or the layout has changed.",
       "no_transactions"
     );
   }
@@ -249,6 +260,117 @@ export async function parseBankStatementPdf(
     transactions,
     skipped,
     possibleDuplicates,
+  };
+}
+
+/* ------------------------------------------------------------------ SCB */
+
+// "03/12/2026 01:49 X1 ATS 408.32 351,469.92 CREDIT CARD DIVISION(EDC)":
+// date, time, code, channel, optional cheque no., the one amount (debit OR
+// credit -- the text alone doesn't say which), the balance, then the
+// description, which may be empty here and wrapped onto lines just above
+// and below the row instead.
+const SCB_ROW_RE =
+  /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2})\s+([A-Z0-9]{1,3})\s+([A-Z]{2,6})\s+(?:(\d{4,})\s+)?([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s*(.*)$/;
+const SCB_SKIP_RE =
+  /Date\/Time|วัน\/เวลา|Balance (Carried )?Forward|ยอดยก|Page|หน้าที่|Total (Credit|Debit) Amount|รายการ \(Items\)|จำนวนเงิน|เอกสารนี้|กรุณาติดต่อ|authorized person|Last Updated|อัปเดต/;
+const num = (s: string) => Number(s.replace(/,/g, ""));
+
+function parseScbStatement(lines: PositionedLine[]): ParsedStatement {
+  const header = lines.map((l) => l.text).join("\n");
+  const accountNumber = header.match(/(\d{3}-\d{6}-\d)/)?.[1]?.replace(/\D/g, "") ?? null;
+  const accountName = header.match(/ชื่อบัญชี:\s*(.+?)\s+เลขที่บัญชี/)?.[1]?.trim() ?? null;
+  const start = header.match(/\(Start\):\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  const endM = header.match(/(\d{2})\/(\d{2})\/(\d{4})\s*\n[^\n]*\(End\)/) ?? header.match(/\(End\):\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  const iso = (m: RegExpMatchArray | null) => (m ? `${m[3]}-${m[2]}-${m[1]}` : null);
+  const forward = header.match(/Balance Forward\)?\s+([\d,]+\.\d{2})/);
+
+  // Rows, plus the loose description lines, which belong to the nearest row
+  // on the same page.
+  type Row = { page: number; y: number; date: string; time: string; code: string; channel: string; amount: number; balance: number; desc: string[] };
+  const rows: Row[] = [];
+  const loose: PositionedLine[] = [];
+  let pastHeader = false;
+  for (const l of lines) {
+    if (/Balance Forward/.test(l.text)) pastHeader = true;
+    const m = l.text.match(SCB_ROW_RE);
+    if (m) {
+      pastHeader = true;
+      rows.push({
+        page: l.page,
+        y: l.y,
+        date: `${m[3]}-${m[2]}-${m[1]}`,
+        time: m[4],
+        code: m[5],
+        channel: m[6],
+        amount: num(m[8]),
+        balance: num(m[9]),
+        desc: m[10] ? [m[10].trim()] : [],
+      });
+    } else if (pastHeader && !SCB_SKIP_RE.test(l.text)) {
+      loose.push(l);
+    }
+  }
+  for (const l of loose) {
+    let best: Row | null = null;
+    for (const r of rows) {
+      if (r.page !== l.page || Math.abs(r.y - l.y) > 14) continue;
+      if (!best || Math.abs(r.y - l.y) < Math.abs(best.y - l.y)) best = r;
+    }
+    if (!best) continue;
+    // Above the row reads first ("Transfer to BBL x6540 SUWANNEE" / row / "LERTSUWAN").
+    if (l.y > best.y) best.desc.unshift(l.text);
+    else best.desc.push(l.text);
+  }
+
+  // Debit or credit comes from the balance moving up or down.
+  const transactions: ParsedTransaction[] = [];
+  const skipped = { count: 0, samples: [] as string[] };
+  let prev = forward ? num(forward[1]) : null;
+  for (const r of rows) {
+    let direction: "in" | "out" | null = null;
+    if (prev != null) {
+      if (Math.abs(prev + r.amount - r.balance) < 0.01) direction = "in";
+      else if (Math.abs(prev - r.amount - r.balance) < 0.01) direction = "out";
+    }
+    const text = r.desc.join(" ").replace(/\s+/g, " ").trim();
+    prev = r.balance;
+    if (!direction) {
+      skipped.count++;
+      if (skipped.samples.length < 5) skipped.samples.push(`${r.date} ${r.time} ${text || r.channel}`);
+      continue;
+    }
+    const kind = /CREDIT CARD DIVISION\(EDC\)/i.test(text)
+      ? "Card machine payout"
+      : r.code === "IN" && r.channel === "SYSG"
+        ? "Interest"
+        : r.code === "TX" && r.channel === "SYSG"
+          ? "Withholding tax on interest"
+          : direction === "in"
+        ? "Deposit"
+        : "Withdrawal";
+    transactions.push({
+      date: r.date,
+      time: r.time,
+      direction,
+      amount: r.amount,
+      balanceAfter: r.balance,
+      description: `${kind} (${r.code}${r.channel})${text ? ` ${text}` : ""}`,
+    });
+  }
+
+  if (transactions.length === 0) {
+    throw new StatementParseError("Couldn't find any transactions in that SCB statement.", "no_transactions");
+  }
+  return {
+    accountName,
+    accountNumber,
+    bankName: "SCB",
+    periodStart: iso(start),
+    periodEnd: iso(endM),
+    transactions,
+    skipped,
+    possibleDuplicates: { count: 0, samples: [] },
   };
 }
 
@@ -281,6 +403,8 @@ export function autoCategory(t: ParsedTransaction): "uncategorized" | "ota_payou
   if (t.direction === "out") return "other";
   if (/Airbnb Payments|BOOKING\.COM|Agoda|Expedia/i.test(t.description)) return "ota_payout";
   if (/^Interest/i.test(t.description)) return "other";
+  // SCB card machine (EDC) payouts: card sales, already counted on the POS side.
+  if (/^Card machine payout/i.test(t.description)) return "other";
   if (KNOWN_NON_SALE_SENDERS.some((re) => re.test(t.description))) return "other";
   return "uncategorized";
 }

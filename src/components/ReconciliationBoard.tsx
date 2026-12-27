@@ -401,7 +401,7 @@ function UploadCard() {
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold mb-1">Upload a bank statement</h3>
       <p className="text-[12.5px] text-inkMuted mb-4">
-        A Krungthai <b>Account Statement</b> PDF. If it opens with a password in your bank app,
+        A Krungthai <b>Account Statement</b> or SCB <b>Historical Statement</b> PDF. If it opens with a password in your bank app,
         enter that password below — nothing is stored, it's only used to read the file.
       </p>
 

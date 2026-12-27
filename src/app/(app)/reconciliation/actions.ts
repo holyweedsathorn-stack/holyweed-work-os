@@ -150,6 +150,8 @@ export async function importStatement(formData: FormData): Promise<ImportResult>
           label: parsed.accountName ? `${parsed.accountName} (${maskedNumber})` : maskedNumber,
           bank_name: parsed.bankName,
           account_number_masked: maskedNumber,
+          // An account that receives card machine payouts is the EDC account.
+          ...(parsed.transactions.some((t) => /^Card machine payout/.test(t.description)) ? { role: "card" } : {}),
         })
         .select("id")
         .single();
