@@ -555,7 +555,7 @@ function CashTab({ f }: { f: FinanceData }) {
             head={["Account", "Balance", "As of", "In (this period)", "Out (this period)", "OTA payouts in"]}
             rows={c.bank.map((b) => ({
               cells: [
-                `${b.bank} · ${b.label}`,
+                `${b.bank} · ${b.label}${b.role === "incoming" ? " · money in" : b.role === "operations" ? " · business payments" : ""}`,
                 b.balance != null ? fmtTHB(b.balance) : "—",
                 b.asOf ? fmtDate(b.asOf) : "—",
                 fmtTHB(b.moneyIn),

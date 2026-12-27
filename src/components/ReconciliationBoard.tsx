@@ -91,7 +91,7 @@ export function ReconciliationBoard({
   comparisonStartDate,
 }: {
   branches: Branch[];
-  accounts: { id: string; label: string }[];
+  accounts: { id: string; label: string; role?: string | null }[];
   patterns: Pattern[];
   comparisonRows: ComparisonRow[];
   hostelComparisonRows: HostelComparisonRow[];
@@ -628,7 +628,14 @@ function PatternsCard({ patterns, branches }: { patterns: Pattern[]; branches: B
   );
 }
 
-function AccountsCard({ accounts }: { accounts: { id: string; label: string }[] }) {
+/** What each account is used for (bank_accounts.role). */
+export const ACCOUNT_ROLE_LABEL: Record<string, string> = {
+  incoming: "Money in: sales, transfers and OTA payouts",
+  operations: "Business payments: what the business pays out",
+  card: "Card",
+};
+
+function AccountsCard({ accounts }: { accounts: { id: string; label: string; role?: string | null }[] }) {
   return (
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold mb-3">Bank accounts on file</h3>
@@ -639,6 +646,9 @@ function AccountsCard({ accounts }: { accounts: { id: string; label: string }[] 
           {accounts.map((a, i) => (
             <div key={a.id} className="py-2 text-[12.8px]" style={{ borderTop: i === 0 ? "none" : "1px solid var(--line)" }}>
               {a.label}
+              {a.role && ACCOUNT_ROLE_LABEL[a.role] && (
+                <span className="block text-[11.5px] text-inkMuted">{ACCOUNT_ROLE_LABEL[a.role]}</span>
+              )}
             </div>
           ))}
         </div>
