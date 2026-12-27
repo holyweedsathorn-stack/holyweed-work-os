@@ -1,0 +1,234 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { addDays } from "@/lib/types";
+
+/**
+ * Money check: every bank transaction, in and out, either backed by
+ * something or flagged to check.
+ *
+ * Money out is OK when it has a slip (photo or Google Drive link) or a note,
+ * matches a logged expense of the same amount, or is money moved between
+ * our own accounts. Money in is OK when it's tagged (PromptPay sales, OTA
+ * payouts, hostel or tab transfers), is a card machine payout, interest, a
+ * move between our accounts, or has a note.
+ */
+
+export type CheckStatus = "slip" | "explained" | "matched" | "own_transfer" | "tagged" | "needs";
+
+export type MoneyRow = {
+  id: string;
+  accountId: string;
+  account: string; // "••••3726 · Business payments"
+  date: string;
+  time: string | null;
+  direction: "in" | "out";
+  amount: number;
+  description: string;
+  category: string;
+  status: CheckStatus;
+  reason: string; // why it's OK, or what's missing
+  note: string | null;
+  driveUrl: string | null;
+  slipPath: string | null;
+  business: string | null;
+  checkedBy: string | null;
+};
+
+export type CardDay = {
+  date: string; // payout date
+  payout: number;
+  silomCard: number; // Silom card sales the payout covers
+  covers: string; // "18 Dec" or "15–17 Dec"
+};
+
+export type MoneyCheckData = {
+  out: MoneyRow[];
+  inn: MoneyRow[];
+  card: { days: CardDay[]; payout: number; silomCard: number };
+  accounts: { id: string; label: string; role: string | null; last: string | null }[];
+};
+
+const ROLE_LABEL: Record<string, string> = {
+  incoming: "Money in",
+  operations: "Business payments",
+  card: "Card machine (EDC)",
+};
+const last4 = (label: string) => label.match(/(\d{4})\)?\s*$/)?.[1] ?? label;
+const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+
+async function all<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await q(from, from + 999);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+
+export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Promise<MoneyCheckData> {
+  const [{ data: accountRows }, txns, checks, expenses] = await Promise.all([
+    admin.from("bank_accounts").select("id, label, role").eq("org_id", orgId).eq("active", true).order("created_at"),
+    all<any>((f, t) =>
+      admin
+        .from("bank_transactions")
+        .select("id, bank_account_id, txn_date, txn_time, direction, amount, description, category")
+        .eq("org_id", orgId)
+        .order("txn_date", { ascending: false })
+        .order("line_seq", { ascending: false, nullsFirst: false })
+        .order("id")
+        .range(f, t)
+    ),
+    all<any>((f, t) =>
+      admin
+        .from("bank_txn_checks")
+        .select("transaction_id, slip_path, drive_url, note, business, checked_by_name")
+        .eq("org_id", orgId)
+        .range(f, t)
+    ),
+    all<any>((f, t) =>
+      admin
+        .from("expense_entries")
+        .select("id, expense_date, amount, description, category")
+        .eq("org_id", orgId)
+        .range(f, t)
+    ),
+  ]);
+
+  const accounts = ((accountRows ?? []) as any[]).map((a) => ({
+    id: a.id as string,
+    label: a.label as string,
+    role: (a.role as string | null) ?? null,
+    last: null as string | null,
+  }));
+  const accountName = new Map(
+    accounts.map((a) => [a.id, `••••${last4(a.label)} · ${ROLE_LABEL[a.role ?? ""] ?? "Account"}`])
+  );
+  for (const a of accounts) a.last = txns.find((t) => t.bank_account_id === a.id)?.txn_date ?? null;
+  const checkById = new Map(checks.map((c) => [c.transaction_id as string, c]));
+
+  // Money moved between our own accounts: an out on one and an in of the
+  // same amount on another, the same day or the next; or a transfer whose
+  // description names one of our other accounts (the other side may be on
+  // a statement that isn't uploaded yet).
+  const ownTransfer = new Set<string>();
+  const accLast4 = new Map(accounts.map((a) => [a.id, last4(a.label)]));
+  for (const t of txns) {
+    const nums = (t.description as string).match(/\d{8,}/g) ?? [];
+    for (const [id, l4] of accLast4) {
+      if (id !== t.bank_account_id && nums.some((n) => n.endsWith(l4))) ownTransfer.add(t.id);
+    }
+  }
+  const ins = txns.filter((t) => t.direction === "in");
+  for (const o of txns.filter((t) => t.direction === "out")) {
+    const m = ins.find(
+      (i) =>
+        !ownTransfer.has(i.id) &&
+        i.bank_account_id !== o.bank_account_id &&
+        near(Number(i.amount), Number(o.amount)) &&
+        (i.txn_date === o.txn_date || i.txn_date === addDays(o.txn_date, 1))
+    );
+    if (m) {
+      ownTransfer.add(o.id);
+      ownTransfer.add(m.id);
+    }
+  }
+
+  // Payments out that match a logged expense: same amount, logged from 3
+  // days before to 7 days after the bank date. Each expense matches once.
+  const usedExpense = new Set<string>();
+  const matchExpense = (t: any) => {
+    const e = expenses.find(
+      (x) =>
+        !usedExpense.has(x.id) &&
+        near(Number(x.amount), Number(t.amount)) &&
+        x.expense_date >= addDays(t.txn_date, -3) &&
+        x.expense_date <= addDays(t.txn_date, 7)
+    );
+    if (e) usedExpense.add(e.id);
+    return e;
+  };
+
+  const TAGGED: Record<string, string> = {
+    pos_sale: "PromptPay sales (checked against Silom on Bank reconciliation)",
+    ota_payout: "OTA payout",
+    hostel_transfer: "Hostel guest transfer",
+    branch_transfer: "Tab customer paying",
+  };
+
+  const rows: MoneyRow[] = txns.map((t) => {
+    const c = checkById.get(t.id);
+    const base = {
+      id: t.id as string,
+      accountId: t.bank_account_id as string,
+      account: accountName.get(t.bank_account_id) ?? "Account",
+      date: t.txn_date as string,
+      time: (t.txn_time as string | null)?.slice(0, 5) ?? null,
+      direction: t.direction as "in" | "out",
+      amount: Number(t.amount),
+      description: t.description as string,
+      category: t.category as string,
+      note: (c?.note as string | null) ?? null,
+      driveUrl: (c?.drive_url as string | null) ?? null,
+      slipPath: (c?.slip_path as string | null) ?? null,
+      business: (c?.business as string | null) ?? null,
+      checkedBy: (c?.checked_by_name as string | null) ?? null,
+    };
+    if (c && (c.slip_path || c.drive_url)) return { ...base, status: "slip", reason: "Slip attached" };
+    if (c && c.note) return { ...base, status: "explained", reason: "Explained" };
+    if (ownTransfer.has(t.id)) return { ...base, status: "own_transfer", reason: "Moved between your own accounts" };
+    if (/^(Interest|Withholding tax on interest)/i.test(t.description))
+      return { ...base, status: "tagged", reason: "Bank interest" };
+    if (t.direction === "in") {
+      if (/^Card machine payout/i.test(t.description)) return { ...base, status: "tagged", reason: "Card machine payout" };
+      if (TAGGED[t.category]) return { ...base, status: "tagged", reason: TAGGED[t.category] };
+      return { ...base, status: "needs", reason: "Say where this money came from" };
+    }
+    const e = matchExpense(t);
+    if (e) {
+      return {
+        ...base,
+        status: "matched",
+        reason: `Matches logged expense: ${e.description || e.category} (${e.expense_date})`,
+      };
+    }
+    return { ...base, status: "needs", reason: "Needs a slip" };
+  });
+
+  // Card machine payouts vs Silom card sales. A payout covers the card
+  // sales from the day after the previous payout up to the day before it,
+  // so a Monday payout covers the weekend.
+  const payouts = rows
+    .filter((r) => r.direction === "in" && /^Card machine payout/i.test(r.description))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  let days: CardDay[] = [];
+  if (payouts.length) {
+    const from = addDays(payouts[0].date, -1);
+    const to = addDays(payouts[payouts.length - 1].date, -1);
+    const sales = await all<any>((f, t) =>
+      admin.from("sales_daily").select("sale_date, card").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to).range(f, t)
+    );
+    const cardByDay = new Map<string, number>();
+    for (const s of sales) cardByDay.set(s.sale_date, (cardByDay.get(s.sale_date) ?? 0) + (Number(s.card) || 0));
+    let prev: string | null = null;
+    days = payouts.map((p) => {
+      const end = addDays(p.date, -1);
+      const start = prev ? prev : end; // prev payout date = first day covered
+      let silomCard = 0;
+      for (let d = start; d <= end; d = addDays(d, 1)) silomCard += cardByDay.get(d) ?? 0;
+      prev = p.date;
+      return { date: p.date, payout: p.amount, silomCard, covers: start === end ? end : `${start}|${end}` };
+    });
+  }
+
+  return {
+    out: rows.filter((r) => r.direction === "out"),
+    inn: rows.filter((r) => r.direction === "in"),
+    card: {
+      days: days.reverse(),
+      payout: days.reduce((t, d) => t + d.payout, 0),
+      silomCard: days.reduce((t, d) => t + d.silomCard, 0),
+    },
+    accounts,
+  };
+}
