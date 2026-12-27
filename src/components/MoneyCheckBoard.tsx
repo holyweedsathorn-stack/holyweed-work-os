@@ -286,6 +286,7 @@ function Row({ r, slipUrl }: { r: MoneyRow; slipUrl?: string }) {
 
 function CardCard({ data }: { data: MoneyCheckData }) {
   const fmtCovers = (c: string) => {
+    if (!c) return "no Silom card sales";
     const [a, b] = c.split("|");
     return b ? `${fmtDateBKK(a)} – ${fmtDateBKK(b)}` : fmtDateBKK(a);
   };
@@ -293,9 +294,10 @@ function CardCard({ data }: { data: MoneyCheckData }) {
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold mb-1">Card machine payouts vs Silom card sales</h3>
       <p className="text-[12.5px] text-inkMuted mb-3">
-        The card machine pays out a day or so later, minus the bank&apos;s fee, so over a few weeks the payouts should
-        come to a little less than Silom&apos;s card sales (about 1–3% less). Single days often don&apos;t line up,
-        because one payout can cover more than one day: watch the total.
+        The card machine pays each day&apos;s card sales out two days later, minus the bank&apos;s fee of about 2–3%
+        (sales on the 7th arrive on the 9th; days with no payout roll into the next one). A row in red means Silom&apos;s
+        card sales for those days don&apos;t match what the machine paid: a card payment was rung up as cash or
+        PromptPay in Silom, or the other way round.
       </p>
       {data.card.silomCard > 0 && (
         <div
@@ -320,20 +322,25 @@ function CardCard({ data }: { data: MoneyCheckData }) {
               <th className="pb-2 font-semibold">For sales on</th>
               <th className="pb-2 font-semibold text-right">Payout</th>
               <th className="pb-2 font-semibold text-right">Silom card</th>
-              <th className="pb-2 font-semibold text-right">Difference</th>
+              <th className="pb-2 font-semibold text-right">Check</th>
             </tr>
           </thead>
           <tbody>
             {data.card.days.map((d) => {
               const less = d.silomCard > 0 ? 1 - d.payout / d.silomCard : null;
+              const odd = less == null || less < 0 || less > 0.04;
               return (
                 <tr key={d.date} style={{ borderTop: "1px solid var(--line)" }}>
                   <td className="py-1.5 num">{fmtDateBKK(d.date)}</td>
                   <td className="py-1.5 num text-inkMuted">{fmtCovers(d.covers)}</td>
                   <td className="py-1.5 num text-right">{fmtTHB(d.payout)}</td>
                   <td className="py-1.5 num text-right">{fmtTHB(d.silomCard)}</td>
-                  <td className="py-1.5 num text-right text-inkMuted">
-                    {less == null ? "no card sales" : less >= 0 ? `${(less * 100).toFixed(0)}% less` : `${(-less * 100).toFixed(0)}% more`}
+                  <td className="py-1.5 num text-right font-semibold" style={{ color: odd ? "var(--critical)" : "var(--good)" }}>
+                    {less == null
+                      ? `+${fmtTHB(d.payout)} not in Silom`
+                      : odd
+                        ? `${d.payout > d.silomCard ? "+" : "−"}${fmtTHB(Math.abs(d.payout - d.silomCard))}`
+                        : `fee ${(less * 100).toFixed(1)}% ✓`}
                   </td>
                 </tr>
               );
