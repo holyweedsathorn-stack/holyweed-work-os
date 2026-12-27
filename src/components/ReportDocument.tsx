@@ -284,6 +284,14 @@ export function ReportDocument({
               </td>
               <td className="r num">−{fmtTHB(report.cardFees)}</td>
             </tr>
+            <tr>
+              <td>
+                Less: hostel OTA commission{" "}
+                <span className="muted">(kept by the booking sites, by night stayed{report.daysElapsed < report.daysInMonth ? ", up to today" : ""})</span>
+                {report.otaError ? <div className="muted">Not complete, so net profit is too high. {report.otaError}</div> : null}
+              </td>
+              <td className="r num">−{fmtTHB(report.otaCommission)}</td>
+            </tr>
           </tbody>
           <tfoot>
             <tr className="big">

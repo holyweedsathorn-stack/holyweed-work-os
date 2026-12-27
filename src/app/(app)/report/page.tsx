@@ -279,6 +279,18 @@ export default async function ReportPage({
                 </td>
                 <td className={`${td} text-[13px]`}>−{fmtTHB(report.cardFees)}</td>
               </tr>
+              <tr style={rowLine}>
+                <td className="py-2 text-[13px]">
+                  Less: hostel OTA commission{" "}
+                  <span className="text-inkMuted">(kept by the booking sites, by night stayed{report.daysElapsed < report.daysInMonth ? ", up to today" : ""})</span>
+                  {report.otaError && (
+                    <div className="text-[12px]" style={{ color: "var(--warning)" }}>
+                      Not complete, so net profit is too high. {report.otaError}
+                    </div>
+                  )}
+                </td>
+                <td className={`${td} text-[13px]`}>−{fmtTHB(report.otaCommission)}</td>
+              </tr>
               <tr style={{ borderTop: "2px solid var(--line-strong)" }}>
                 <td className="py-3 text-[15px] font-display font-semibold">
                   Net profit — {report.monthLabel}

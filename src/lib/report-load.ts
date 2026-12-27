@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
-import type { Branch, Employee } from "@/lib/types";
+import { bangkokToday, type Branch, type Employee } from "@/lib/types";
+import { HOSTELS, loadHostelRevenue } from "@/lib/hostel-revenue";
 import {
   buildMonthReport,
   monthBounds,
@@ -24,11 +25,32 @@ export type LoadedMonthReport = {
 };
 
 /**
+ * OTA commission on the month's hostel rooms, by night stayed. Stops at today,
+ * like the Finance page: nights still to come aren't earned or charged yet.
+ */
+async function loadOtaCommission(from: string, monthEnd: string) {
+  const today = bangkokToday();
+  const to = monthEnd < today ? monthEnd : today;
+  if (from > to) return { total: 0, error: null };
+  const res = await Promise.all(HOSTELS.map(async (h) => ({ h, r: await loadHostelRevenue(from, to, h.prop) })));
+  let total = 0;
+  const errors: string[] = [];
+  for (const { h, r } of res) {
+    if (r.ok) for (const d of r.data.days) total += d.comm;
+    else errors.push(`${h.name}: ${r.error}`);
+  }
+  return { total: Math.round(total * 100) / 100, error: errors.length ? errors.join("; ") : null };
+}
+
+/**
  * Everything the Monthly report shows for one month, read as the signed-in
  * user. Shared by the /report page and the PDF document (/report-document),
  * so the two can never disagree about a figure.
+ *
+ * `withOta: false` skips the PMS: the Finance page uses this only for
+ * salaries, rent and utilities, and reads the commission itself.
  */
-export async function loadMonthReport(month: string): Promise<LoadedMonthReport> {
+export async function loadMonthReport(month: string, { withOta = true } = {}): Promise<LoadedMonthReport> {
   const { from, to } = monthBounds(month);
   const supabase = await createClient();
 
@@ -44,6 +66,7 @@ export async function loadMonthReport(month: string): Promise<LoadedMonthReport>
     { data: fixedPrior },
     { data: bistroThis },
     { data: bistroPrior },
+    ota,
   ] = await Promise.all([
     supabase.from("branches").select("*").order("name").returns<Branch[]>(),
     supabase.from("employees").select("*").order("full_name").returns<Employee[]>(),
@@ -81,6 +104,7 @@ export async function loadMonthReport(month: string): Promise<LoadedMonthReport>
       .select("month, category, amount")
       .lt("month", month)
       .order("month", { ascending: false }),
+    withOta ? loadOtaCommission(from, to) : { total: 0, error: null },
   ]);
 
   const branchName = new Map((branches ?? []).map((b) => [b.id, b.name]));
@@ -162,6 +186,8 @@ export async function loadMonthReport(month: string): Promise<LoadedMonthReport>
     payroll,
     fixedCosts,
     bistroCosts,
+    otaCommission: ota.total,
+    otaError: ota.error,
   });
 
   return { report, branches: branches ?? [], carriedFrom, noteBody: ((note as any)?.body as string) ?? "" };
