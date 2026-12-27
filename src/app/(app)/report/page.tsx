@@ -6,7 +6,7 @@ import { PayrollEditor } from "@/components/PayrollEditor";
 import { MonthNote } from "@/components/MonthNote";
 import { FixedCostsEditor } from "@/components/FixedCostsEditor";
 import { fmtTHB, bangkokMonth } from "@/lib/types";
-import { recentMonths } from "@/lib/report";
+import { recentMonths, CARD_FEE_RATE } from "@/lib/report";
 import { loadMonthReport } from "@/lib/report-load";
 
 export const dynamic = "force-dynamic";
@@ -273,6 +273,12 @@ export default async function ReportPage({
                   −{fmtTHB(report.fixedCostsTotal + report.bistroCostsTotal)}
                 </td>
               </tr>
+              <tr style={rowLine}>
+                <td className="py-2 text-[13px]">
+                  Less: card machine fees <span className="text-inkMuted">({(CARD_FEE_RATE * 100).toFixed(1)}% of {fmtTHB(report.combined.card)} card sales)</span>
+                </td>
+                <td className={`${td} text-[13px]`}>−{fmtTHB(report.cardFees)}</td>
+              </tr>
               <tr style={{ borderTop: "2px solid var(--line-strong)" }}>
                 <td className="py-3 text-[15px] font-display font-semibold">
                   Net profit — {report.monthLabel}
@@ -332,6 +338,10 @@ export default async function ReportPage({
               <tr style={rowLine}>
                 <td className="py-2 text-[13px]">Electronic sales settled to the bank</td>
                 <td className={`${td} text-[13px]`}>{fmtTHB(report.cashBank.electronicCollected)}</td>
+              </tr>
+              <tr style={rowLine}>
+                <td className="py-2 text-[13px]">Less: card machine fees kept by the bank</td>
+                <td className={`${td} text-[13px]`}>−{fmtTHB(report.cardFees)}</td>
               </tr>
               <tr style={rowLine}>
                 <td className="py-2 text-[13px]">Less: rent &amp; utilities paid from the bank</td>

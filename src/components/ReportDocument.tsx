@@ -1,5 +1,5 @@
 import { fmtTHB } from "@/lib/types";
-import { FIXED_COST_CATEGORIES, FIXED_COST_LABEL, BISTRO_COST_CATEGORIES, type MonthReport } from "@/lib/report";
+import { FIXED_COST_CATEGORIES, FIXED_COST_LABEL, BISTRO_COST_CATEGORIES, CARD_FEE_RATE, type MonthReport } from "@/lib/report";
 
 /**
  * The Monthly report as one printable document -- what "Save PDF" puts in the file (rendered by
@@ -277,6 +277,13 @@ export function ReportDocument({
               </td>
               <td className="r num">−{fmtTHB(report.fixedCostsTotal + report.bistroCostsTotal)}</td>
             </tr>
+            <tr>
+              <td>
+                Less: card machine fees{" "}
+                <span className="muted">({(CARD_FEE_RATE * 100).toFixed(1)}% of {fmtTHB(report.combined.card)} card sales)</span>
+              </td>
+              <td className="r num">−{fmtTHB(report.cardFees)}</td>
+            </tr>
           </tbody>
           <tfoot>
             <tr className="big">
@@ -302,6 +309,7 @@ export function ReportDocument({
             </tr>
             <tr className="gap"><td colSpan={2}><b>Bank (card, PromptPay, delivery-app sales)</b></td></tr>
             <tr><td>Electronic sales settled to the bank</td><td className="r num">{fmtTHB(report.cashBank.electronicCollected)}</td></tr>
+            <tr><td>Less: card machine fees kept by the bank</td><td className="r num">−{fmtTHB(report.cardFees)}</td></tr>
             <tr><td>Less: rent &amp; utilities paid from the bank</td><td className="r num">−{fmtTHB(report.cashBank.bankPaidOut)}</td></tr>
             <tr className="big sep">
               <td>Bank balance movement this month</td>
