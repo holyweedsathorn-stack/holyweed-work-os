@@ -177,9 +177,19 @@ export async function parseBankStatementPdf(
   let current: { date: string; time: string | null; typeDesc: string; amount: number; balance: number } | null =
     null;
 
+  // Balance after the last row read, so a row's direction can come from
+  // the balance moving rather than from its type text alone. Krungthai
+  // prints bill payments, QR payments to shops and other types the keyword
+  // list didn't know (e.g. "Payment ..."), which used to be skipped.
+  let prevBalance: number | null = null;
   const push = () => {
     if (!current) return;
-    const dir = directionOf(current.typeDesc);
+    let dir = directionOf(current.typeDesc);
+    if (prevBalance != null) {
+      const diff = Math.round((current.balance - prevBalance) * 100) / 100;
+      if (Math.abs(Math.abs(diff) - current.amount) < 0.005) dir = diff > 0 ? "in" : "out";
+    }
+    prevBalance = current.balance;
     if (dir) {
       transactions.push({
         date: current.date,
