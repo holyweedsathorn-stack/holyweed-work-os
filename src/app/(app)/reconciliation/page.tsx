@@ -81,6 +81,10 @@ export default async function ReconciliationPage() {
         .from("bank_transactions")
         .select("id, txn_date, txn_time, amount, direction, balance_after, description, category, branch_id, created_at, line_seq, bank_account_id")
         .order("txn_date")
+        // Within a day, the statement's own row order (line_seq) comes before
+        // the printed time: SCB prints end-of-day interest as 00:00 after
+        // that day's other rows. Old rows with no line_seq fall back to time.
+        .order("line_seq", { ascending: true, nullsFirst: false })
         .order("txn_time")
         // line_seq (not created_at) breaks ties between transactions that
         // share the same printed minute -- Krungthai's statement has no
@@ -91,7 +95,6 @@ export default async function ReconciliationPage() {
         // chronological order -- see 0042_bank_transactions_line_seq.sql.
         // Rows imported before that migration have line_seq = null and
         // fall back to whatever order Postgres returns them in.
-        .order("line_seq", { ascending: true, nullsFirst: false })
         // Last tie-break only, so paging is stable: rows that tie on all
         // three keys above (old imports with no line_seq) had no defined
         // order before either.
