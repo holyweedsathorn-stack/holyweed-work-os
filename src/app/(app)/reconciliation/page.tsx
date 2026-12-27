@@ -18,6 +18,7 @@ type BankTxnRow = {
   branch_id: string | null;
   created_at: string;
   line_seq: number | null;
+  bank_account_id: string;
 };
 
 // Silom's own daily report closed at 2am (not midnight) up through 13 Sep --
@@ -78,7 +79,7 @@ export default async function ReconciliationPage() {
     fetchAllRows<BankTxnRow>("bank transactions", (from, to) =>
       supabase
         .from("bank_transactions")
-        .select("id, txn_date, txn_time, amount, direction, balance_after, description, category, branch_id, created_at, line_seq")
+        .select("id, txn_date, txn_time, amount, direction, balance_after, description, category, branch_id, created_at, line_seq, bank_account_id")
         .order("txn_date")
         .order("txn_time")
         // line_seq (not created_at) breaks ties between transactions that
@@ -340,16 +341,19 @@ export default async function ReconciliationPage() {
   // an unrecognized transaction type -- see the "skipped" warning on
   // upload above). Flagging that gap here is what turns "still a lot of
   // missing money" into "here's the exact row where it went missing."
-  let prevBalance: number | null = null;
+  // Each account has its own running balance, so the check runs per account.
+  const prevByAccount = new Map<string, number>();
   const ledgerRows = txns.map((t) => {
+    const prevBalance = prevByAccount.get(t.bank_account_id) ?? null;
     const signedAmount = t.direction === "out" ? -t.amount : t.amount;
     const expectedBalance = prevBalance != null ? prevBalance + signedAmount : null;
     const gap =
       expectedBalance != null && t.balance_after != null ? t.balance_after - expectedBalance : null;
     const hasGap = gap != null && Math.abs(gap) > 1;
-    if (t.balance_after != null) prevBalance = t.balance_after;
+    if (t.balance_after != null) prevByAccount.set(t.bank_account_id, t.balance_after);
     return {
       id: t.id,
+      accountId: t.bank_account_id,
       date: t.txn_date,
       time: t.txn_time,
       description: t.description,
@@ -361,8 +365,6 @@ export default async function ReconciliationPage() {
       gap,
     };
   });
-  const currentBalance = [...ledgerRows].reverse().find((r) => r.balanceAfter != null)?.balanceAfter ?? null;
-  const currentBalanceAsOf = [...ledgerRows].reverse().find((r) => r.balanceAfter != null)?.date ?? null;
 
   return (
     <>
@@ -377,8 +379,6 @@ export default async function ReconciliationPage() {
           branchTransferRows={branchTransferRows}
           monthlyRows={monthlyRows}
           ledgerRows={ledgerRows}
-          currentBalance={currentBalance}
-          currentBalanceAsOf={currentBalanceAsOf}
           hasAnyStatement={txns.length > 0}
           comparisonStartDate={earliestPosDate}
         />

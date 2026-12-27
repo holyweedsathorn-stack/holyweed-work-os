@@ -54,6 +54,7 @@ type BranchTransferRow = {
 
 type LedgerRow = {
   id: string;
+  accountId: string;
   date: string;
   time: string | null;
   description: string;
@@ -85,8 +86,6 @@ export function ReconciliationBoard({
   branchTransferRows,
   monthlyRows,
   ledgerRows,
-  currentBalance,
-  currentBalanceAsOf,
   hasAnyStatement,
   comparisonStartDate,
 }: {
@@ -98,8 +97,6 @@ export function ReconciliationBoard({
   branchTransferRows: BranchTransferRow[];
   monthlyRows: MonthlyRow[];
   ledgerRows: LedgerRow[];
-  currentBalance: number | null;
-  currentBalanceAsOf: string | null;
   hasAnyStatement: boolean;
   comparisonStartDate: string | null;
 }) {
@@ -109,7 +106,7 @@ export function ReconciliationBoard({
         <UploadCard />
         {patterns.length > 0 && <PatternsCard patterns={patterns} branches={branches} />}
         {hasAnyStatement && (
-          <LedgerCard rows={ledgerRows} currentBalance={currentBalance} currentBalanceAsOf={currentBalanceAsOf} />
+          <LedgerCard rows={ledgerRows} accounts={accounts} />
         )}
         {hasAnyStatement && <MonthlyCard rows={monthlyRows} />}
         <ComparisonCard rows={comparisonRows} hasAnyStatement={hasAnyStatement} startDate={comparisonStartDate} />
@@ -121,95 +118,131 @@ export function ReconciliationBoard({
   );
 }
 
-function LedgerCard({
-  rows,
-  currentBalance,
-  currentBalanceAsOf,
-}: {
-  rows: LedgerRow[];
-  currentBalance: number | null;
-  currentBalanceAsOf: string | null;
-}) {
-  const gapCount = rows.filter((r) => r.hasGap).length;
-  const newestFirst = [...rows].reverse();
+/** "Transfer out (IORSWT) 004-0338541821" → title "Transfer out", detail "004-0338541821". */
+function splitDescription(d: string): { title: string; detail: string } {
+  const m = d.match(/^(.*?)\s*\(([A-Z0-9]+)\)\s*(.*)$/);
+  return m ? { title: m[1] || d, detail: m[3] } : { title: d, detail: "" };
+}
+
+const LEDGER_PAGE = 40;
+
+function LedgerCard({ rows, accounts }: { rows: LedgerRow[]; accounts: { id: string; label: string; role?: string | null }[] }) {
+  // Accounts that have transactions, money-in account first.
+  const withRows = accounts
+    .filter((a) => rows.some((r) => r.accountId === a.id))
+    .sort((a, b) => (a.role === "incoming" ? -1 : b.role === "incoming" ? 1 : 0));
+  const [accountId, setAccountId] = useState(withRows[0]?.id ?? "");
+  const [onlyGaps, setOnlyGaps] = useState(false);
+  const [shown, setShown] = useState(LEDGER_PAGE);
+
+  const summary = (id: string) => {
+    const mine = rows.filter((r) => r.accountId === id);
+    const last = [...mine].reverse().find((r) => r.balanceAfter != null);
+    return { rows: mine, balance: last?.balanceAfter ?? null, asOf: last?.date ?? null, gaps: mine.filter((r) => r.hasGap).length };
+  };
+  const cur = summary(accountId);
+  const list = [...cur.rows].reverse().filter((r) => !onlyGaps || r.hasGap);
+  const last4 = (label: string) => label.match(/(\d{4})\)?\s*$/)?.[1] ?? label;
 
   return (
     <div className="card">
-      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-1">
-        <h3 className="font-display text-[15px] font-semibold">Account balance</h3>
-        {currentBalance != null && (
-          <div className="text-right">
-            <div className="num text-[19px] font-semibold">{fmtTHB(currentBalance)}</div>
-            {currentBalanceAsOf && (
-              <div className="text-[11px] text-inkMuted">as of {fmtDateBKK(currentBalanceAsOf)}</div>
-            )}
-          </div>
-        )}
-      </div>
-      <p className="text-[12.5px] text-inkMuted mb-3">
-        Every transaction on the account, in order, with the balance the bank itself recorded right after each one —
-        not a total this app calculated, the statement's own number.
-      </p>
+      <h3 className="font-display text-[15px] font-semibold mb-1">Account balance</h3>
+      <p className="text-[12.5px] text-inkMuted mb-3">The balance printed on the bank statement, newest first.</p>
 
-      {gapCount > 0 && (
+      {/* One tile per account: tap to see its transactions. */}
+      <div className="grid gap-2 grid-cols-1 sm:grid-cols-2 mb-3">
+        {withRows.map((a) => {
+          const x = summary(a.id);
+          const on = a.id === accountId;
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => {
+                setAccountId(a.id);
+                setShown(LEDGER_PAGE);
+                setOnlyGaps(false);
+              }}
+              className="text-left rounded-[10px] px-3 py-2.5"
+              style={{
+                border: `1px solid ${on ? "var(--accent)" : "var(--line)"}`,
+                background: on ? "var(--accent-soft)" : "var(--surface)",
+              }}
+            >
+              <div className="text-[12px] font-semibold" style={{ color: on ? "var(--accent)" : "var(--ink-secondary)" }}>
+                ••••{last4(a.label)} · {a.role === "incoming" ? "Money in" : a.role === "operations" ? "Business payments" : "Account"}
+              </div>
+              <div className="num text-[20px] font-semibold leading-tight mt-0.5">{x.balance != null ? fmtTHB(x.balance) : "—"}</div>
+              <div className="text-[11px] text-inkMuted">
+                {x.asOf ? `as of ${fmtDateBKK(x.asOf)}` : "no balance yet"} · {x.rows.length} transactions
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {cur.gaps > 0 && (
         <div
-          className="text-[12px] font-medium rounded-[9px] px-3 py-2.5 mb-3"
-          style={{ background: "var(--critical-soft)", color: "var(--critical)" }}
+          className="flex items-center justify-between gap-3 flex-wrap rounded-[9px] px-3 py-2 mb-3 text-[12px]"
+          style={{ background: "var(--warning-soft)" }}
         >
-          {gapCount} row{gapCount === 1 ? "" : "s"} below don&apos;t add up — the balance jumps by more than this
-          transaction alone explains, which usually means a transaction between it and the one before it was never
-          imported (see the warning on upload for the transaction types this app doesn&apos;t recognize yet).
-          Flagged rows are marked "Gap" below.
+          <span>
+            <b>{cur.gaps}</b> {cur.gaps === 1 ? "place where" : "places where"} the balance doesn&apos;t follow on, so a
+            transaction may be missing from the upload.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setOnlyGaps((v) => !v);
+              setShown(LEDGER_PAGE);
+            }}
+            className="font-semibold"
+            style={{ color: "var(--accent)" }}
+          >
+            {onlyGaps ? "Show all" : "Show only these"}
+          </button>
         </div>
       )}
 
-      <div className="max-h-[520px] overflow-y-auto">
-        <table className="w-full text-[12.5px] border-collapse">
-          <thead>
-            <tr className="text-left text-inkMuted text-[11px] uppercase tracking-wide">
-              <th className="pb-2 font-semibold">Date</th>
-              <th className="pb-2 font-semibold">Description</th>
-              <th className="pb-2 font-semibold text-right">Amount</th>
-              <th className="pb-2 font-semibold text-right">Balance</th>
-            </tr>
-          </thead>
-          <tbody>
-            {newestFirst.map((r) => (
-              <tr
-                key={r.id}
-                style={{
-                  borderTop: "1px solid var(--line)",
-                  background: r.hasGap ? "var(--critical-soft)" : undefined,
-                }}
-              >
-                <td className="py-1.5 num align-top whitespace-nowrap">
+      <div className="flex flex-col">
+        {list.slice(0, shown).map((r) => {
+          const d = splitDescription(r.description);
+          return (
+            <div key={r.id} className="py-2 flex items-start justify-between gap-3" style={{ borderTop: "1px solid var(--line)" }}>
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium">{d.title}</div>
+                <div className="text-[11px] text-inkMuted truncate">
                   {fmtDateBKK(r.date)}
-                  {r.time && <div className="text-[10.5px] text-inkMuted">{r.time}</div>}
-                </td>
-                <td className="py-1.5 align-top">
-                  {r.description}
-                  {r.hasGap && (
-                    <div className="text-[10.5px] font-semibold" style={{ color: "var(--critical)" }}>
-                      Gap: {r.gap != null && r.gap > 0 ? "+" : ""}
-                      {r.gap != null ? fmtTHB(r.gap) : ""} unexplained before this row
-                    </div>
-                  )}
-                </td>
-                <td
-                  className="py-1.5 num text-right align-top"
-                  style={{ color: r.direction === "in" ? "var(--good)" : "var(--ink-secondary)" }}
-                >
-                  {r.direction === "in" ? "+" : "-"}
+                  {r.time ? ` · ${r.time.slice(0, 5)}` : ""}
+                  {d.detail ? ` · ${d.detail}` : ""}
+                </div>
+                {r.hasGap && r.gap != null && (
+                  <div className="text-[11px] font-semibold mt-0.5" style={{ color: "var(--critical)" }}>
+                    ⚠ {fmtTHB(Math.abs(r.gap))} {r.gap > 0 ? "more" : "less"} than expected before this
+                  </div>
+                )}
+              </div>
+              <div className="text-right shrink-0">
+                <div className="num text-[13.5px] font-semibold" style={{ color: r.direction === "in" ? "var(--good)" : "var(--ink)" }}>
+                  {r.direction === "in" ? "+" : "−"}
                   {fmtTHB(r.amount)}
-                </td>
-                <td className="py-1.5 num text-right align-top">
-                  {r.balanceAfter != null ? fmtTHB(r.balanceAfter) : "—"}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+                <div className="num text-[11px] text-inkMuted">{r.balanceAfter != null ? `bal. ${fmtTHB(r.balanceAfter)}` : ""}</div>
+              </div>
+            </div>
+          );
+        })}
       </div>
+      {list.length > shown && (
+        <button
+          type="button"
+          onClick={() => setShown((n) => n + LEDGER_PAGE)}
+          className="w-full mt-2 rounded-[9px] py-2 text-[12.5px] font-semibold"
+          style={{ border: "1px solid var(--line-strong)", color: "var(--accent)" }}
+        >
+          Show {Math.min(LEDGER_PAGE, list.length - shown)} more ({list.length - shown} left)
+        </button>
+      )}
     </div>
   );
 }
