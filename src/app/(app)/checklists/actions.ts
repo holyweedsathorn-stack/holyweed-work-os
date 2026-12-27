@@ -25,8 +25,12 @@ export type RecentSubmission = {
   onTime: boolean;
   submittedAt: string;
   note: string | null;
-  /** Short-lived links to the photos, one per done task (empty once cleaned up). */
-  photoUrls: string[];
+  /**
+   * How many photos the submission has. They are loaded only when a manager
+   * opens them (loadSubmissionPhotos): showing every photo of the last 30
+   * submissions on each page load was most of the storage traffic.
+   */
+  photoCount: number;
   /** Photos the AI rejected 3 times that were sent anyway — for a manager to check. */
   aiFlagged: { task: string; reason: string; url: string | null }[];
 };
@@ -145,12 +149,16 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
     : { data: [] as { id: string; title: string }[] };
   const taskTitle = new Map((flaggedItems ?? []).map((i: any) => [i.id as string, i.title as string]));
 
-  // Latest 30 submissions with short-lived photo links (bucket is private).
+  // Latest 30 submissions. Photos load on request; only the few the AI
+  // flagged get a link up front (a link downloads nothing until it's tapped).
   const recent: RecentSubmission[] = await Promise.all(
     (subRows ?? []).slice(0, 30).map(async (s: any) => {
       const paths = photoPathsOf(s);
-      const { data: signed } = paths.length
-        ? await admin.storage.from("checklist-photos").createSignedUrls(paths, 60 * 30)
+      const flaggedPaths = Object.keys((s.ai_flagged ?? {}) as Record<string, string>)
+        .map((itemId) => ((s.item_photos ?? {}) as Record<string, string>)[itemId])
+        .filter((p): p is string => !!p);
+      const { data: signed } = flaggedPaths.length
+        ? await admin.storage.from("checklist-photos").createSignedUrls(flaggedPaths, 60 * 30)
         : { data: [] as { signedUrl: string | null }[] };
       return {
         id: s.id as string,
@@ -165,10 +173,10 @@ export async function loadChecklistBoard(month: string): Promise<ChecklistBoard>
         onTime: s.on_time as boolean,
         submittedAt: s.submitted_at as string,
         note: (s.note as string) ?? null,
-        photoUrls: (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u),
+        photoCount: paths.length,
         aiFlagged: Object.entries((s.ai_flagged ?? {}) as Record<string, string>).map(([itemId, reason]) => {
           const path = ((s.item_photos ?? {}) as Record<string, string>)[itemId];
-          const i = path ? paths.indexOf(path) : -1;
+          const i = path ? flaggedPaths.indexOf(path) : -1;
           return { task: taskTitle.get(itemId) ?? "A task", reason, url: i >= 0 ? (signed ?? [])[i]?.signedUrl ?? null : null };
         }),
       };
@@ -302,6 +310,23 @@ async function deleteSubmissions(
   revalidatePath("/tasks");
   revalidatePath("/clock");
   return { ok: true, removed: rows.length };
+}
+
+/** Short-lived links to one submission's photos, for when a manager opens them. Managers only. */
+export async function loadSubmissionPhotos(id: string): Promise<{ ok: true; urls: string[] } | { ok: false; error: string }> {
+  const guard = await requireManager("checklists.photos");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("shift_checklist_submissions")
+    .select("photo_path, item_photos")
+    .eq("org_id", guard.orgId)
+    .eq("id", id)
+    .maybeSingle();
+  const paths = data ? photoPathsOf(data as any) : [];
+  if (!paths.length) return { ok: true, urls: [] };
+  const { data: signed } = await admin.storage.from("checklist-photos").createSignedUrls(paths, 60 * 30);
+  return { ok: true, urls: (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u) };
 }
 
 /** Undo one submission (and delete its photo), so the shift can submit that checklist again. Managers only. */

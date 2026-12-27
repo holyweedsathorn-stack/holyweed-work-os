@@ -71,7 +71,15 @@ const MESSAGES: Partial<Record<PmsErrorCode, string>> = {
   pms_error: "The PMS had a problem.",
 };
 
-async function call<T>(path: string, init?: RequestInit): Promise<PmsResult<T>> {
+/**
+ * Read-only figures (revenue, receivables) can be a few minutes old. Each
+ * answer is kept in Vercel's data cache, shared by every server instance:
+ * reading them makes the PMS load all its bookings, and doing that on every
+ * page load was a large share of the Supabase free plan's traffic.
+ */
+const READ_CACHE_SECONDS = 15 * 60;
+
+async function call<T>(path: string, init?: RequestInit, opts: { cacheSeconds?: number } = {}): Promise<PmsResult<T>> {
   const base = process.env.PMS_API_URL;
   const secret = process.env.PMS_API_SECRET;
   if (!base || !secret) return { ok: false, code: "not_configured", message: MESSAGES.not_configured! };
@@ -81,7 +89,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<PmsResult<T>> 
     res = await fetch(base.replace(/\/+$/, "") + path, {
       ...init,
       headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-      cache: "no-store",
+      ...(opts.cacheSeconds ? { next: { revalidate: opts.cacheSeconds } } : { cache: "no-store" as const }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
@@ -210,7 +218,7 @@ export type PmsRevenue = {
  * invoice for full months, else the PMS's commission % for that channel.
  */
 export function pmsRevenue(from: string, to: string, prop = "sathorn"): Promise<PmsResult<PmsRevenue>> {
-  return call(`/api/workos/revenue?from=${from}&to=${to}&prop=${encodeURIComponent(prop)}`);
+  return call(`/api/workos/revenue?from=${from}&to=${to}&prop=${encodeURIComponent(prop)}`, undefined, { cacheSeconds: READ_CACHE_SECONDS });
 }
 
 export type PmsReceivables = {
@@ -224,5 +232,5 @@ export type PmsReceivables = {
 
 /** Money the hostel is still waiting for: OTA payouts and guests' unpaid balances (stays already started). */
 export function pmsReceivables(prop = "sathorn"): Promise<PmsResult<PmsReceivables>> {
-  return call<PmsReceivables>(`/api/workos/receivables?prop=${encodeURIComponent(prop)}`);
+  return call<PmsReceivables>(`/api/workos/receivables?prop=${encodeURIComponent(prop)}`, undefined, { cacheSeconds: READ_CACHE_SECONDS });
 }
