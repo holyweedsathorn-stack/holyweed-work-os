@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { setShift } from "@/app/(app)/schedule/actions";
 import { initials, type Branch, type Employee } from "@/lib/types";
 import {
@@ -48,7 +47,6 @@ export function ScheduleGrid({
   today: string;
   requirements: ShiftRequirement[];
 }) {
-  const router = useRouter();
   const [, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState<Record<string, Cell>>({});
@@ -107,7 +105,8 @@ export function ScheduleGrid({
         });
         return;
       }
-      router.refresh();
+      // No router.refresh(): setShift revalidates /schedule, so its answer
+      // already carries the new roster. Refreshing too loaded it all twice.
     });
   }
 
