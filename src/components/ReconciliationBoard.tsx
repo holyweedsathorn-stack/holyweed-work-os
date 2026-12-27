@@ -151,11 +151,23 @@ function LedgerCard({ rows, accounts }: { rows: LedgerRow[]; accounts: { id: str
 
   return (
     <div className="card">
-      <h3 className="font-display text-[15px] font-semibold mb-1">Account balance</h3>
-      <p className="text-[12.5px] text-inkMuted mb-3">The balance printed on the bank statement, newest first.</p>
+      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-1">
+        <h3 className="font-display text-[15px] font-semibold">Account balance</h3>
+        {withRows.length > 1 && (
+          <div className="text-right">
+            <div className="num text-[22px] font-semibold leading-tight">
+              {fmtTHB(withRows.reduce((t, a) => t + (summary(a.id).balance ?? 0), 0))}
+            </div>
+            <div className="text-[11px] text-inkMuted">all {withRows.length} accounts together</div>
+          </div>
+        )}
+      </div>
+      <p className="text-[12.5px] text-inkMuted mb-3">
+        The balance printed on each bank statement. Tap an account to see its transactions, newest first.
+      </p>
 
       {/* One tile per account: tap to see its transactions. */}
-      <div className="grid gap-2 grid-cols-1 sm:grid-cols-2 mb-3">
+      <div className={`grid gap-2 grid-cols-1 mb-3 ${withRows.length > 2 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         {withRows.map((a) => {
           const x = summary(a.id);
           const on = a.id === accountId;
@@ -175,7 +187,7 @@ function LedgerCard({ rows, accounts }: { rows: LedgerRow[]; accounts: { id: str
               }}
             >
               <div className="text-[12px] font-semibold" style={{ color: on ? "var(--accent)" : "var(--ink-secondary)" }}>
-                ••••{last4(a.label)} · {a.role === "incoming" ? "Money in" : a.role === "operations" ? "Business payments" : "Account"}
+                ••••{last4(a.label)} · {a.role === "incoming" ? "Money in" : a.role === "operations" ? "Business payments" : a.role === "card" ? "Card machine (EDC)" : "Account"}
               </div>
               <div className="num text-[20px] font-semibold leading-tight mt-0.5">{x.balance != null ? fmtTHB(x.balance) : "—"}</div>
               <div className="text-[11px] text-inkMuted">

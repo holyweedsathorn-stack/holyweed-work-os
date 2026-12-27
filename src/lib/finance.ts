@@ -529,6 +529,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
         .eq("bank_account_id", a.id)
         .not("balance_after", "is", null)
         .order("txn_date", { ascending: false })
+        // The statement's own row order first: SCB prints end-of-day interest
+        // rows as 00:00 after that day's earlier transactions.
+        .order("line_seq", { ascending: false, nullsFirst: false })
         .order("txn_time", { ascending: false })
         .limit(1)
         .maybeSingle();
