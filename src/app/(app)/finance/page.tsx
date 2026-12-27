@@ -159,10 +159,20 @@ function Overview({ f, hrefFor }: { f: FinanceData; hrefFor: (t: Tab) => string 
         value={f.cash.bank.length ? fmtTHB(bankTotal) : "—"}
         valueLabel={
           f.cash.bank.length
-            ? `In the bank${oldestBank ? `, statement of ${fmtDate(oldestBank)}` : ""}`
+            ? `In the bank${f.cash.bank.length > 1 ? `, all ${f.cash.bank.length} accounts` : ""}${oldestBank ? ` (statement of ${fmtDate(oldestBank)})` : ""}`
             : "No bank statement uploaded yet"
         }
         lines={[
+          // Each bank account's balance, so the total above is easy to check.
+          ...(f.cash.bank.length > 1
+            ? f.cash.bank.map(
+                (b) =>
+                  [
+                    `${b.role === "incoming" ? "Money in" : b.role === "operations" ? "Business payments" : b.role === "card" ? "Card machine (EDC)" : "Account"} ••••${b.label.match(/(\d{4})\)?\s*$/)?.[1] ?? ""}`,
+                    b.balance != null ? fmtTHB(b.balance) : "—",
+                  ] as [string, string]
+              )
+            : []),
           ["Cash at the tills", fmtTHB(cashTaken)],
           ["Card, transfer & delivery", fmtTHB(electronic)],
           ...(f.cash.moneyBag.days ? ([["Money bags", fmtTHB(f.cash.moneyBag.inBag)]] as [string, string][]) : []),
