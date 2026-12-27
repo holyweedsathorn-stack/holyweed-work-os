@@ -1,4 +1,5 @@
 import { fmtDateBKK, fmtTHB } from "@/lib/types";
+import { BistroSalesPhotos } from "@/components/BistroSalesPhotos";
 import { listRecentBistroSales } from "@/app/clock/bistro-sales-actions";
 
 /**
@@ -40,6 +41,7 @@ export async function BistroSalesFeed() {
               {fmtTHB(r.lineMan)}
             </div>
             {r.notes && <div className="text-[11.5px] text-inkMuted mt-0.5">{r.notes}</div>}
+            {r.photoCount > 0 && <BistroSalesPhotos key={r.updatedAt} id={r.id} count={r.photoCount} />}
             <div className="text-[10.5px] text-inkMuted mt-0.5">Logged by {r.recordedByName}</div>
           </div>
         ))}

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireEmployee } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { BISTRO_SALES_MAX_PHOTOS, SHOP_SALES_BUCKET } from "@/lib/shop-sales";
 
 export type Result = { ok: true } | { ok: false; error: string };
 
@@ -17,6 +18,9 @@ export type Result = { ok: true } | { ok: false; error: string };
  * One row per calendar date (unique org_id, sale_date) -- re-submitting the
  * same date updates it in place rather than creating a duplicate that
  * would double-count on the reconciliation page.
+ *
+ * `photos` is optional form data with up to 4 "photo" files. New photos
+ * replace the day's earlier ones; saving without any keeps them.
  */
 export async function recordBistroSales(input: {
   saleDate: string;
@@ -25,6 +29,7 @@ export async function recordBistroSales(input: {
   grab: number;
   lineMan: number;
   notes?: string | null;
+  photos?: FormData | null;
 }): Promise<Result> {
   const guard = await requireEmployee("clock.recordBistroSales");
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -41,7 +46,31 @@ export async function recordBistroSales(input: {
 
   const notes = (input.notes ?? "").trim().slice(0, 1000) || null;
 
+  const photos = (input.photos?.getAll("photo") ?? []).filter((f): f is File => f instanceof File && f.size > 0);
+  if (photos.length > BISTRO_SALES_MAX_PHOTOS) return { ok: false, error: `Up to ${BISTRO_SALES_MAX_PHOTOS} photos a day.` };
+  if (photos.some((f) => !f.type.startsWith("image/"))) return { ok: false, error: "Only photos can be added." };
+  if (photos.some((f) => f.size > 10 * 1024 * 1024)) return { ok: false, error: "One of the photos is too big (10MB max)." };
+
   const admin = createAdminClient();
+  const bucket = admin.storage.from(SHOP_SALES_BUCKET);
+  const newPaths = photos.map(() => `${guard.orgId}/bistro/${saleDate}/${crypto.randomUUID()}.jpg`);
+  let oldPaths: string[] = [];
+  if (photos.length) {
+    const uploads = await Promise.all(photos.map((f, i) => bucket.upload(newPaths[i], f, { contentType: f.type })));
+    const failed = uploads.find((u) => u.error);
+    if (failed?.error) {
+      await bucket.remove(newPaths);
+      return { ok: false, error: `The photos didn't upload: ${failed.error.message}` };
+    }
+    const { data: previous } = await admin
+      .from("bistro_sales_daily")
+      .select("photo_paths")
+      .eq("org_id", guard.orgId)
+      .eq("sale_date", saleDate)
+      .maybeSingle();
+    oldPaths = (previous?.photo_paths as string[] | null) ?? [];
+  }
+
   const { error } = await admin.from("bistro_sales_daily").upsert(
     {
       org_id: guard.orgId,
@@ -51,6 +80,7 @@ export async function recordBistroSales(input: {
       grab,
       line_man: lineMan,
       notes,
+      ...(newPaths.length ? { photo_paths: newPaths } : {}),
       recorded_by_employee_id: guard.employeeId,
       recorded_by_name: guard.fullName,
       updated_at: new Date().toISOString(),
@@ -58,7 +88,12 @@ export async function recordBistroSales(input: {
     { onConflict: "org_id,sale_date" }
   );
 
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    if (newPaths.length) await bucket.remove(newPaths);
+    return { ok: false, error: error.message };
+  }
+  // The new photos are saved; the ones they replace can go.
+  if (oldPaths.length) await bucket.remove(oldPaths);
 
   revalidatePath("/clock");
   revalidatePath("/reconciliation");
@@ -74,6 +109,7 @@ export type BistroSalesEntry = {
   lineMan: number;
   total: number;
   notes: string | null;
+  photoCount: number;
   recordedByName: string;
   updatedAt: string;
 };
@@ -91,7 +127,7 @@ export async function listRecentBistroSales(): Promise<BistroSalesEntry[] | { er
   const admin = createAdminClient();
   const { data: rows, error } = await admin
     .from("bistro_sales_daily")
-    .select("id, sale_date, cash, promptpay, grab, line_man, notes, recorded_by_name, updated_at")
+    .select("id, sale_date, cash, promptpay, grab, line_man, notes, photo_paths, recorded_by_name, updated_at")
     .eq("org_id", guard.orgId)
     .order("sale_date", { ascending: false })
     .limit(30);
@@ -112,8 +148,27 @@ export async function listRecentBistroSales(): Promise<BistroSalesEntry[] | { er
       lineMan,
       total: cash + promptpay + grab + lineMan,
       notes: r.notes as string | null,
+      photoCount: ((r.photo_paths as string[] | null) ?? []).length,
       recordedByName: r.recorded_by_name as string,
       updatedAt: r.updated_at as string,
     };
   });
+}
+
+/** Short-lived links to one day's photos, made when someone opens them. */
+export async function loadBistroSalesPhotos(id: string): Promise<{ ok: true; urls: string[] } | { ok: false; error: string }> {
+  const guard = await requireEmployee("clock.loadBistroSalesPhotos");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("bistro_sales_daily")
+    .select("photo_paths")
+    .eq("org_id", guard.orgId)
+    .eq("id", id)
+    .maybeSingle();
+  const paths = (data?.photo_paths as string[] | null) ?? [];
+  if (error || !paths.length) return { ok: false, error: "Couldn't find the photos." };
+  const { data: signed } = await admin.storage.from(SHOP_SALES_BUCKET).createSignedUrls(paths, 60 * 30);
+  const urls = (signed ?? []).map((x) => x.signedUrl).filter((u): u is string => !!u);
+  return urls.length ? { ok: true, urls } : { ok: false, error: "Couldn't open the photos." };
 }
