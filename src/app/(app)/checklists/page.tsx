@@ -7,6 +7,7 @@ import { CLOCK_IN_GRACE_MINUTES, INCENTIVE_TIERS, incentiveTier, KPI_WEIGHTS } f
 import { loadChecklistBoard, loadChecklistSetup } from "./actions";
 import { ChecklistShiftEditor } from "@/components/ChecklistShiftEditor";
 import { ChecklistResetButton } from "@/components/ChecklistResetButton";
+import { SubmissionPhotos } from "@/components/SubmissionPhotos";
 
 export const dynamic = "force-dynamic";
 
@@ -151,21 +152,7 @@ export default async function ChecklistsPage({
                 <div className="flex flex-col">
                   {data.recent.map((r) => (
                     <div key={r.id} className="flex items-start gap-3 py-2.5" style={{ borderTop: "1px solid var(--line)" }}>
-                      {r.photoUrls.length > 0 ? (
-                        <a href={r.photoUrls[0]} target="_blank" rel="noreferrer" className="flex-none relative">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={r.photoUrls[0]} alt="" className="w-14 h-14 rounded-[9px] object-cover" />
-                          {r.photoUrls.length > 1 && (
-                            <span className="absolute bottom-0.5 right-0.5 rounded-[6px] px-1 text-[10px] font-bold text-white" style={{ background: "rgba(0,0,0,0.6)" }}>
-                              {r.photoUrls.length}
-                            </span>
-                          )}
-                        </a>
-                      ) : (
-                        <div className="w-14 h-14 rounded-[9px] flex-none flex items-center justify-center text-[10px] text-inkMuted text-center leading-tight" style={{ background: "var(--line)" }}>
-                          {r.ticked === 0 ? "No photos" : "Photo in LINE"}
-                        </div>
-                      )}
+                      <SubmissionPhotos id={r.id} count={r.photoCount} ticked={r.ticked} />
                       <div className="min-w-0 flex-1">
                         <div className="text-[13px] font-semibold truncate">{r.checklistTitle}</div>
                         <div className="text-[12px] text-inkMuted">
@@ -186,16 +173,6 @@ export default async function ChecklistsPage({
                                 )}
                                 : {f.reason}
                               </div>
-                            ))}
-                          </div>
-                        )}
-                        {r.photoUrls.length > 1 && (
-                          <div className="flex gap-1.5 mt-1.5 flex-wrap">
-                            {r.photoUrls.slice(1).map((u) => (
-                              <a key={u} href={u} target="_blank" rel="noreferrer">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={u} alt="" className="w-9 h-9 rounded-[6px] object-cover" />
-                              </a>
                             ))}
                           </div>
                         )}

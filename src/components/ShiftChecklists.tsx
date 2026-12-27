@@ -177,7 +177,9 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
     setError(null);
     setUploading((prev) => new Set(prev).add(itemId));
     try {
-      const small = await shrinkPhoto(original);
+      // 1280px is plenty to see the task was done and for the AI check, and
+      // about a third of the size of a 1600px photo.
+      const small = await shrinkPhoto(original, 1280, 0.72);
       const file = small ? new File([small], "task.jpg", { type: "image/jpeg" }) : original;
       const prep = await prepareChecklistPhoto(checklist.id, itemId);
       if (!prep.ok) throw new Error(prep.error);
