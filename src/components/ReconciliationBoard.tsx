@@ -9,6 +9,7 @@ import {
   categorizePatternAsHostelTransfer,
   categorizePatternAsBranchTransfer,
   categorizePatternAsOther,
+  setBankAccountRole,
   type PreviewResult,
 } from "@/app/(app)/reconciliation/actions";
 import { SHARED_ACCOUNT } from "@/lib/bank-statement";
@@ -684,8 +685,41 @@ function PatternsCard({ patterns, branches }: { patterns: Pattern[]; branches: B
 export const ACCOUNT_ROLE_LABEL: Record<string, string> = {
   incoming: "Money in: sales, transfers and OTA payouts",
   operations: "Business payments: what the business pays out",
-  card: "Card",
+  card: "Card machine (EDC): card payments paid out",
 };
+
+function AccountRolePicker({ id, role }: { id: string; role: string }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <div className="mt-1 flex items-center gap-2">
+      <select
+        defaultValue={role}
+        disabled={pending}
+        onChange={(e) => {
+          const v = e.target.value;
+          setErr(null);
+          start(async () => {
+            const r = await setBankAccountRole(id, v);
+            if (!r.ok) setErr(r.error);
+            else router.refresh();
+          });
+        }}
+        className="rounded-[8px] border px-2 py-1 text-[11.5px]"
+        style={{ borderColor: "var(--line-strong)", background: "var(--surface)" }}
+        aria-label="What this account is for"
+      >
+        <option value="incoming">Money in</option>
+        <option value="operations">Business payments</option>
+        <option value="card">Card machine (EDC)</option>
+        <option value="other">Other</option>
+      </select>
+      {pending && <span className="text-[11px] text-inkMuted">Saving…</span>}
+      {err && <span className="text-[11px]" style={{ color: "var(--critical)" }}>{err}</span>}
+    </div>
+  );
+}
 
 function AccountsCard({ accounts }: { accounts: { id: string; label: string; role?: string | null }[] }) {
   return (
@@ -701,6 +735,7 @@ function AccountsCard({ accounts }: { accounts: { id: string; label: string; rol
               {a.role && ACCOUNT_ROLE_LABEL[a.role] && (
                 <span className="block text-[11.5px] text-inkMuted">{ACCOUNT_ROLE_LABEL[a.role]}</span>
               )}
+              <AccountRolePicker id={a.id} role={a.role ?? "other"} />
             </div>
           ))}
         </div>

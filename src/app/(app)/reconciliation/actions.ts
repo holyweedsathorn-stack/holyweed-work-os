@@ -377,3 +377,16 @@ export async function categorizePatternAsOther(typeKey: string): Promise<Categor
   revalidatePath("/reconciliation");
   return { ok: true, updated: count ?? 0 };
 }
+
+/** Say what a bank account is used for: money in, business payments, or the card machine (EDC). */
+export async function setBankAccountRole(accountId: string, role: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const guard = await requireManager("reconciliation.setAccountRole", "Only owners and managers can change bank accounts.");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!["incoming", "operations", "card", "other"].includes(role)) return { ok: false, error: "Choose what the account is for." };
+  const admin = createAdminClient();
+  const { error } = await admin.from("bank_accounts").update({ role }).eq("id", accountId).eq("org_id", guard.orgId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/reconciliation");
+  revalidatePath("/finance");
+  return { ok: true };
+}
