@@ -276,6 +276,39 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
       drafts.splice(i, 1);
       i--;
     }
+    // Payouts don't always land exactly two days later (a Sunday's sales can
+    // come on Monday, one day's sales can be paid in two parts). When
+    // neighbouring payouts don't line up on their own but do together, they
+    // are shown as one row.
+    const fits = (pay: number, sil: number) => sil > 0 && 1 - pay / sil >= 0 && 1 - pay / sil <= 0.04;
+    for (let i = 0; i < drafts.length; i++) {
+      const d = drafts[i];
+      if (d.missing.length || fits(d.payout, d.silom)) continue;
+      let pay = d.payout;
+      let sil = d.silom;
+      let k = i;
+      let found = -1;
+      while (k + 1 < drafts.length && k - i < 3) {
+        const o = drafts[k + 1];
+        if (o.missing.length || fits(o.payout, o.silom)) break;
+        pay += o.payout;
+        sil += o.silom;
+        k++;
+        if (fits(pay, sil)) {
+          found = k;
+          break;
+        }
+      }
+      if (found < 0) continue;
+      for (let j = i + 1; j <= found; j++) {
+        const o = drafts[j];
+        d.dates = [...d.dates, ...o.dates].sort();
+        d.payout += o.payout;
+        d.silom += o.silom;
+        d.covered = [...d.covered, ...o.covered].sort();
+      }
+      drafts.splice(i + 1, found - i);
+    }
     // A day without its Silom split can't be placed exactly, so payouts next
     // to it that don't line up are put in the same row, to be checked once
     // that day is imported again.

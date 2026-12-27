@@ -340,7 +340,7 @@ function CardCard({ data }: { data: MoneyCheckData }) {
                 <tr key={d.date} style={{ borderTop: "1px solid var(--line)" }}>
                   <td className="py-1.5 num">
                     {d.paidOn.map((p) => fmtDateBKK(p)).join(" + ")}
-                    {d.paidOn.length > 1 && !noSplit && <div className="text-[11px] text-inkMuted">paid in {d.paidOn.length} parts</div>}
+                    {d.paidOn.length > 1 && !noSplit && <div className="text-[11px] text-inkMuted">{d.paidOn.length} payouts together</div>}
                   </td>
                   <td className="py-1.5 num text-inkMuted">{fmtCovers(d.covers)}</td>
                   <td className="py-1.5 num text-right">{fmtTHB(d.payout)}</td>
