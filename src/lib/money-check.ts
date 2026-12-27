@@ -195,29 +195,51 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
     return { ...base, status: "needs", reason: "Needs a slip" };
   });
 
-  // Card machine payouts vs Silom card sales. A payout covers the card
-  // sales from the day after the previous payout up to the day before it,
-  // so a Monday payout covers the weekend.
+  // Card machine payouts vs Silom card sales. The machine pays a day's card
+  // sales out two days later (sales on the 7th arrive on the 9th), minus
+  // the bank's 2–3% fee; when no payout lands that day they roll into the
+  // next one. So each Silom card day goes to the first payout on or after
+  // the day + 2. Card days too recent to have been paid out yet are left
+  // out of the totals.
   const payouts = rows
     .filter((r) => r.direction === "in" && /^Card machine payout/i.test(r.description))
     .sort((a, b) => (a.date < b.date ? -1 : 1));
   let days: CardDay[] = [];
   if (payouts.length) {
-    const from = addDays(payouts[0].date, -1);
-    const to = addDays(payouts[payouts.length - 1].date, -1);
+    const from = addDays(payouts[0].date, -10);
+    const to = addDays(payouts[payouts.length - 1].date, -2);
     const sales = await all<any>((f, t) =>
       admin.from("sales_daily").select("sale_date, card").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to).range(f, t)
     );
     const cardByDay = new Map<string, number>();
     for (const s of sales) cardByDay.set(s.sale_date, (cardByDay.get(s.sale_date) ?? 0) + (Number(s.card) || 0));
-    let prev: string | null = null;
-    days = payouts.map((p) => {
-      const end = addDays(p.date, -1);
-      const start = prev ? prev : end; // prev payout date = first day covered
-      let silomCard = 0;
-      for (let d = start; d <= end; d = addDays(d, 1)) silomCard += cardByDay.get(d) ?? 0;
-      prev = p.date;
-      return { date: p.date, payout: p.amount, silomCard, covers: start === end ? end : `${start}|${end}` };
+    // Payouts on the same date are added together.
+    const byDate = new Map<string, number>();
+    for (const p of payouts) byDate.set(p.date, (byDate.get(p.date) ?? 0) + p.amount);
+    const dates = [...byDate.keys()].sort();
+    const covered = new Map<string, string[]>(dates.map((d) => [d, []]));
+    const silom = new Map<string, number>(dates.map((d) => [d, 0]));
+    // Before the first payout, only the day it most likely covers counts:
+    // earlier days were paid out before this statement starts.
+    const firstStart = addDays(dates[0], -2);
+    for (const [day, amt] of [...cardByDay.entries()].sort()) {
+      if (amt <= 0 || day < addDays(firstStart, -3)) continue;
+      const due = addDays(day, 2);
+      const target = dates.find((d) => d >= due);
+      if (!target) continue;
+      // A day long before the first payout was paid out earlier.
+      if (target === dates[0] && day < addDays(dates[0], -4)) continue;
+      covered.get(target)!.push(day);
+      silom.set(target, silom.get(target)! + amt);
+    }
+    days = dates.map((d) => {
+      const c = covered.get(d)!;
+      return {
+        date: d,
+        payout: byDate.get(d)!,
+        silomCard: silom.get(d)!,
+        covers: c.length === 0 ? "" : c.length === 1 ? c[0] : `${c[0]}|${c[c.length - 1]}`,
+      };
     });
   }
 
