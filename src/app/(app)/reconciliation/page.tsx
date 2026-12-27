@@ -74,7 +74,7 @@ export default async function ReconciliationPage() {
 
   const [{ data: branches }, { data: accounts }, txns] = await Promise.all([
     supabase.from("branches").select("*").order("name").returns<Branch[]>(),
-    supabase.from("bank_accounts").select("id, label").order("created_at"),
+    supabase.from("bank_accounts").select("id, label, role").order("created_at"),
     fetchAllRows<BankTxnRow>("bank transactions", (from, to) =>
       supabase
         .from("bank_transactions")
