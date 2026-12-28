@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { completeMaintenanceJob, type MaintenanceJob } from "@/app/clock/maintenance-actions";
+import { keepTyped } from "@/lib/form-submit";
 
 /** One approved job, with an inline "mark done + photo" form. */
 export function MaintenanceJobRow({ job }: { job: MaintenanceJob }) {
@@ -66,7 +67,7 @@ export function MaintenanceJobRow({ job }: { job: MaintenanceJob }) {
       )}
 
       {open && (
-        <form ref={formRef} action={submit} className="flex flex-col gap-2.5 mt-3">
+        <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-2.5 mt-3">
           <label className="text-[12px] font-semibold text-inkSecondary">
             Photo of the finished job
             <input

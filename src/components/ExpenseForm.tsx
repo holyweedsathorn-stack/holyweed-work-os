@@ -6,6 +6,7 @@ import { logExpense, type RecentExpense } from "@/app/clock/expense-actions";
 import { EXPENSE_CATEGORIES, expenseCategoryLabel, businessesForBranch, businessLabel } from "@/lib/expense-categories";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import { requestLineShare } from "@/components/ShareToLine";
+import { keepTyped } from "@/lib/form-submit";
 
 const inputStyle = { borderColor: "var(--line-strong)", background: "var(--surface)", minHeight: 46 };
 
@@ -106,7 +107,7 @@ export function ExpenseForm({
       )}
 
       {open && (
-        <form ref={formRef} action={submit} className="flex flex-col gap-3">
+        <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-3">
           {businesses.length > 1 && (
             <div className="text-[12px] font-semibold text-inkSecondary">
               Which business is it for?

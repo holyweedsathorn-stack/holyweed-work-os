@@ -20,6 +20,10 @@ export type ShopSalesEntry = {
   cashInBag: number | null;
   coins: number | null;
   recordedByName: string;
+  /** What was entered, by form field name, to fill the form when correcting the day. */
+  values: Record<string, string>;
+  hasReportPhoto: boolean;
+  hasCashPhoto: boolean;
 };
 
 function amount(formData: FormData, name: string): number | null {
@@ -35,7 +39,8 @@ function amount(formData: FormData, name: string): number | null {
  * the cash actually counted in the drawer (float taken out), how much of it
  * went into the money bag (notes; the coins stay in the drawer), and a photo of the
  * report. Stored in shop_sales_log, one row per branch per day;
- * re-submitting replaces it (and its photo).
+ * re-submitting replaces it. A correction ("correcting" = 1) may leave out a
+ * photo, and then the day's saved one stays.
  *
  * While no Silom import exists for that day, the figures are also copied
  * into sales_daily (source 'staff') so the dashboard, monthly report and
@@ -95,15 +100,20 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   const profit = profitRaw ? amount(formData, "profit") : null;
   if (profitRaw && profit === null) return { ok: false, error: "Check the profit: numbers only." };
 
-  const photo = formData.get("report_photo");
-  if (!(photo instanceof File) || photo.size === 0) return { ok: false, error: "Take or upload a photo of the Silom end-of-day report." };
-  if (!photo.type.startsWith("image/")) return { ok: false, error: "The report must be a photo." };
-  if (photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
+  const correcting = formData.get("correcting") === "1";
+  const fileOf = (name: string) => {
+    const f = formData.get(name);
+    return f instanceof File && f.size > 0 ? f : null;
+  };
+  const photo = fileOf("report_photo");
+  if (!photo && !correcting) return { ok: false, error: "Take or upload a photo of the Silom end-of-day report." };
+  if (photo && !photo.type.startsWith("image/")) return { ok: false, error: "The report must be a photo." };
+  if (photo && photo.size > 10 * 1024 * 1024) return { ok: false, error: "That photo is too big (10MB max)." };
 
-  const cashPhoto = formData.get("cash_photo");
-  if (!(cashPhoto instanceof File) || cashPhoto.size === 0) return { ok: false, error: "Take or upload a photo of the counted cash." };
-  if (!cashPhoto.type.startsWith("image/")) return { ok: false, error: "The cash count must be a photo." };
-  if (cashPhoto.size > 10 * 1024 * 1024) return { ok: false, error: "The cash photo is too big (10MB max)." };
+  const cashPhoto = fileOf("cash_photo");
+  if (!cashPhoto && !correcting) return { ok: false, error: "Take or upload a photo of the counted cash." };
+  if (cashPhoto && !cashPhoto.type.startsWith("image/")) return { ok: false, error: "The cash count must be a photo." };
+  if (cashPhoto && cashPhoto.size > 10 * 1024 * 1024) return { ok: false, error: "The cash photo is too big (10MB max)." };
 
   const notes = String(formData.get("notes") ?? "").trim().slice(0, 1000) || null;
 
@@ -112,27 +122,36 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   const { data: branch } = await admin.from("branches").select("name").eq("id", branchId).maybeSingle();
   if (!branch) return { ok: false, error: "Couldn't work out which shop you're at." };
 
-  const photoPath = `${guard.orgId}/${branchId}/${saleDate}/${crypto.randomUUID()}.jpg`;
-  const { error: upError } = await admin.storage
-    .from(SHOP_SALES_BUCKET)
-    .upload(photoPath, photo, { contentType: photo.type || "image/jpeg" });
-  if (upError) return { ok: false, error: upError.message };
-  const cashPhotoPath = `${guard.orgId}/${branchId}/${saleDate}/cash-${crypto.randomUUID()}.jpg`;
-  const { error: cashUpError } = await admin.storage
-    .from(SHOP_SALES_BUCKET)
-    .upload(cashPhotoPath, cashPhoto, { contentType: cashPhoto.type || "image/jpeg" });
-  if (cashUpError) {
-    await admin.storage.from(SHOP_SALES_BUCKET).remove([photoPath]);
-    return { ok: false, error: cashUpError.message };
-  }
-
-  // A correction replaces the earlier photo; remove it once the new row is in.
-  const { data: previous } = await admin
+  // A new photo replaces the earlier one; that is removed once the new row is in.
+  const { data: previous, error: prevError } = await admin
     .from("shop_sales_log")
     .select("report_photo_path, cash_photo_path")
     .eq("branch_id", branchId)
     .eq("sale_date", saleDate)
     .maybeSingle();
+  if (prevError) return { ok: false, error: prevError.message };
+  if (!photo && !previous?.report_photo_path) return { ok: false, error: "Take or upload a photo of the Silom end-of-day report." };
+  if (!cashPhoto && !previous?.cash_photo_path) return { ok: false, error: "Take or upload a photo of the counted cash." };
+
+  const bucket = admin.storage.from(SHOP_SALES_BUCKET);
+  const uploaded: string[] = [];
+  let photoPath = previous?.report_photo_path as string;
+  let cashPhotoPath = previous?.cash_photo_path as string;
+  if (photo) {
+    photoPath = `${guard.orgId}/${branchId}/${saleDate}/${crypto.randomUUID()}.jpg`;
+    const { error: upError } = await bucket.upload(photoPath, photo, { contentType: photo.type || "image/jpeg" });
+    if (upError) return { ok: false, error: upError.message };
+    uploaded.push(photoPath);
+  }
+  if (cashPhoto) {
+    cashPhotoPath = `${guard.orgId}/${branchId}/${saleDate}/cash-${crypto.randomUUID()}.jpg`;
+    const { error: cashUpError } = await bucket.upload(cashPhotoPath, cashPhoto, { contentType: cashPhoto.type || "image/jpeg" });
+    if (cashUpError) {
+      if (uploaded.length) await bucket.remove(uploaded);
+      return { ok: false, error: cashUpError.message };
+    }
+    uploaded.push(cashPhotoPath);
+  }
 
   const { error } = await admin.from("shop_sales_log").upsert(
     {
@@ -160,13 +179,13 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
     { onConflict: "branch_id,sale_date" }
   );
   if (error) {
-    await admin.storage.from(SHOP_SALES_BUCKET).remove([photoPath, cashPhotoPath]);
+    if (uploaded.length) await bucket.remove(uploaded);
     return { ok: false, error: error.message };
   }
   const oldPhotos = [previous?.report_photo_path, previous?.cash_photo_path].filter(
     (p): p is string => typeof p === "string" && p !== photoPath && p !== cashPhotoPath
   );
-  if (oldPhotos.length) await admin.storage.from(SHOP_SALES_BUCKET).remove(oldPhotos);
+  if (oldPhotos.length) await bucket.remove(oldPhotos);
 
   // Fill sales_daily only while Silom hasn't supplied that day.
   const { data: existing } = await admin
@@ -221,7 +240,9 @@ export async function getMyShopSales(): Promise<
     admin.from("branches").select("name").eq("id", branchId).maybeSingle(),
     admin
       .from("shop_sales_log")
-      .select("sale_date, cash, card, promptpay, delivery, hostel_ota, cash_counted, cash_in_bag, recorded_by_name")
+      .select(
+        "sale_date, cash, card, promptpay, delivery, hostel_ota, hostel_walkin_cash, hostel_walkin_card, hostel_walkin_promptpay, cash_counted, cash_in_bag, profit, notes, report_photo_path, cash_photo_path, recorded_by_name"
+      )
       .eq("branch_id", branchId)
       .gte("sale_date", addDays(bangkokToday(), -SHOP_SALES_MAX_DAYS_BACK))
       .order("sale_date", { ascending: false }),
@@ -238,6 +259,20 @@ export async function getMyShopSales(): Promise<
       cashInBag: r.cash_in_bag == null ? null : Number(r.cash_in_bag),
       coins: r.cash_in_bag == null ? null : Number(r.cash_counted) - Number(r.cash_in_bag),
       recordedByName: r.recorded_by_name as string,
+      values: {
+        ...Object.fromEntries(
+          (["cash", "card", "promptpay", "delivery", "hostel_ota", "hostel_walkin_cash", "hostel_walkin_card", "hostel_walkin_promptpay"] as const).map(
+            (k) => [k, Number(r[k] ?? 0) ? String(Number(r[k])) : ""]
+          )
+        ),
+        // A counted 0 is a real answer, so it is shown.
+        cash_counted: String(Number(r.cash_counted)),
+        cash_in_bag: r.cash_in_bag == null ? "" : String(Number(r.cash_in_bag)),
+        profit: r.profit == null ? "" : String(Number(r.profit)),
+        notes: (r.notes as string | null) ?? "",
+      },
+      hasReportPhoto: !!r.report_photo_path,
+      hasCashPhoto: !!r.cash_photo_path,
     })),
   };
 }

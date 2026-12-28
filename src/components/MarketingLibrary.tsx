@@ -8,6 +8,7 @@ import {
   type MarketingDoc,
 } from "@/app/(app)/marketing/actions";
 import { fmtDate as fmtDdMmYyyy } from "@/lib/dates";
+import { keepTyped } from "@/lib/form-submit";
 
 const inputClass =
   "w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent";
@@ -87,7 +88,7 @@ export function MarketingLibrary({ docs }: { docs: MarketingDoc[] }) {
       )}
 
       {open && (
-        <form ref={formRef} action={submit} className="flex flex-col gap-3 mb-4">
+        <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-3 mb-4">
           <label className="text-[12px] font-semibold text-inkSecondary">
             Title
             <input

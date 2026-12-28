@@ -9,6 +9,7 @@ import { requestLineShare } from "@/components/ShareToLine";
 import { DateInput } from "@/components/DateInput";
 import { fmtDate } from "@/lib/dates";
 import { addDays, bangkokToday } from "@/lib/types";
+import { keepTyped } from "@/lib/form-submit";
 
 const BOOKING_SOURCES: { id: BookingSource; label: string }[] = [
   { id: "booking_com", label: "Booking.com" },
@@ -289,7 +290,7 @@ export function HostelCheckinForm({
       )}
 
       {open && (
-        <form ref={formRef} action={submit} className="flex flex-col gap-3">
+        <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-3">
           <input type="hidden" name="payment_method" value={paymentMethod} />
           <input type="hidden" name="amount_thb" value={amountThb} />
           {prefill && <input type="hidden" name="pms_booking_id" value={prefill.pmsBookingId} />}

@@ -6,6 +6,7 @@ import { logManagementExpense, deleteManagementExpense } from "@/app/(app)/expen
 import { EXPENSE_CATEGORIES, businessesForBranch } from "@/lib/expense-categories";
 import { PAID_FROM, MANAGEMENT_MAX_DAYS_BACK } from "@/lib/management-expenses";
 import { shrinkPhoto } from "@/lib/shrink-photo";
+import { keepTyped } from "@/lib/form-submit";
 
 const inputStyle = { borderColor: "var(--line-strong)", background: "var(--surface)", minHeight: 44 };
 const inputClass = "w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent mt-1.5";
@@ -103,7 +104,7 @@ export function ManagementExpenseForm({
   return (
     <div className="card">
       <h3 className="font-display text-[15px] font-semibold mb-3">Log an expense</h3>
-      <form ref={formRef} action={submit} className="flex flex-col gap-3">
+      <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-3">
         {error && (
           <div className="rounded-[9px] px-3 py-2.5 text-[13px] font-medium" style={{ background: "var(--critical-soft)", color: "var(--critical)" }}>
             {error}

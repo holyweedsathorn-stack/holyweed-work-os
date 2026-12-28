@@ -12,6 +12,7 @@ import {
 } from "@/lib/types";
 import { DateInput } from "@/components/DateInput";
 import { SwapShiftPicker } from "@/components/SwapShiftPicker";
+import { keepTyped } from "@/lib/form-submit";
 
 const inputClass =
   "w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent";
@@ -106,7 +107,7 @@ export function RequestForm({ mine }: { mine: Approval[] }) {
       )}
 
       {open && (
-        <form ref={formRef} action={submit} className="flex flex-col gap-3 mb-4">
+        <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-3 mb-4">
           <input type="hidden" name="kind" value={kind} />
 
           <div className="flex flex-wrap gap-1.5">
