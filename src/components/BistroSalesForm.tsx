@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { recordBistroSales } from "@/app/clock/bistro-sales-actions";
 import { DateInput } from "@/components/DateInput";
 import { shrinkPhoto } from "@/lib/shrink-photo";
+import { saveErrorText } from "@/lib/app-version";
 import { BISTRO_SALES_MAX_PHOTOS } from "@/lib/shop-sales";
 
 type Picked = { file: File; url: string };
@@ -115,7 +116,7 @@ export function BistroSalesForm() {
         lineMan: lineManN,
         notes,
         photos: form,
-      }).catch(() => ({ ok: false as const, error: "That didn't send. Check your connection and try again." }));
+      }).catch((e) => ({ ok: false as const, error: saveErrorText(e, "That didn't send. Check your connection and try again.") }));
       if (!res.ok) {
         setError(res.error);
         return;

@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { getLineReport, recordShopSales, type ShopSalesEntry, type LinePhoto } from "@/app/clock/shop-sales-actions";
 import { shrinkPhoto } from "@/lib/shrink-photo";
+import { saveErrorText } from "@/lib/app-version";
 import { SHOP_SALES_DAY_ROLLOVER_HOUR, SHOP_SALES_MAX_DAYS_BACK, SHOP_SALES_TOLERANCE } from "@/lib/shop-sales";
 import { keepTyped } from "@/lib/form-submit";
 
@@ -232,9 +233,9 @@ export function ShopSalesForm({
         const small = await shrinkPhoto(p.file);
         formData.set(name, small ? new File([small], `${name}.jpg`, { type: "image/jpeg" }) : p.file);
       }
-      const res = await recordShopSales(formData).catch(() => ({
+      const res = await recordShopSales(formData).catch((e) => ({
         ok: false as const,
-        error: "That didn't send. Check your connection and try again.",
+        error: saveErrorText(e, "That didn't send. Check your connection and try again."),
       }));
       if (!res.ok) {
         setError(res.error);

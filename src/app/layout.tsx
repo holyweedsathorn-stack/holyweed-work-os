@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { AppVersionWatcher } from "@/components/AppVersionWatcher";
 
 // Fonts are stored in the app (src/app/fonts, from Fontsource, SIL Open Font
 // License) instead of downloaded from Google Fonts at build time, which
@@ -76,6 +77,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body className="font-sans text-[14px] antialiased">
         <ServiceWorkerRegister />
+        <AppVersionWatcher />
         {children}
       </body>
     </html>
