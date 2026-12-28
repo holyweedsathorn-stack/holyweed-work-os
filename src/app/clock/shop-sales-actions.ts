@@ -5,7 +5,7 @@ import { requireEmployee } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkingBranch } from "@/lib/working-branch";
 import { addDays, bangkokToday } from "@/lib/types";
-import { SHOP_SALES_BUCKET, SHOP_SALES_MAX_DAYS_BACK } from "@/lib/shop-sales";
+import { SHOP_SALES_BUCKET, SHOP_SALES_MAX_DAYS_BACK, SHOP_SALES_TOLERANCE } from "@/lib/shop-sales";
 
 /** Holy Bistro is part of the Sathorn shop. */
 const BISTRO_BRANCH_SLUG = "sathorn";
@@ -93,7 +93,10 @@ export async function recordShopSales(formData: FormData): Promise<ShopSalesResu
   const bagRaw = String(formData.get("cash_in_bag") ?? "").trim();
   const cashInBag = bagRaw ? amount(formData, "cash_in_bag") : null;
   if (cashInBag === null) return { ok: false, error: "Enter the cash you put in the money bag (notes only, no coins)." };
-  if (cashInBag > cashCounted) return { ok: false, error: "The money bag can't hold more than the cash you counted." };
+  // Only notes go in the bag, so it can be a little over or under the count.
+  if (cashInBag > cashCounted + SHOP_SALES_TOLERANCE) {
+    return { ok: false, error: `The money bag is more than ฿${SHOP_SALES_TOLERANCE} over the cash you counted. Check both amounts.` };
+  }
 
   // Optional: the profit line on Silom's end-of-day report, for the LINE report.
   const profitRaw = String(formData.get("profit") ?? "").trim();

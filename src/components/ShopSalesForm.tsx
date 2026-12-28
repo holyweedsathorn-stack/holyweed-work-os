@@ -195,7 +195,7 @@ export function ShopSalesForm({
   const coins = num("cash_counted") - num("cash_in_bag");
   // The bag is short by about the walk-in cash: it was probably taken off by mistake.
   const walkinCash = num("hostel_walkin_cash");
-  const walkinLeftOut = walkinCash > 0 && has("cash_in_bag") && coins >= walkinCash && coins - walkinCash <= SHOP_SALES_TOLERANCE;
+  const walkinLeftOut = walkinCash > 0 && has("cash_in_bag") && coins > SHOP_SALES_TOLERANCE && Math.abs(coins - walkinCash) <= SHOP_SALES_TOLERANCE;
 
   const initial = editing?.values ?? {};
 
@@ -422,7 +422,7 @@ export function ShopSalesForm({
             initial={initial}
             name="cash_in_bag"
             label="Cash put in the money bag"
-            hint="All the notes, hostel walk-in cash too. Only the coins stay in the drawer."
+            hint="All the notes, hostel walk-in cash too, no coins. Up to ฿20 more or less than the cash counted is fine."
           />
 
           {(silomTotal > 0 || has("cash_counted")) && (
@@ -450,9 +450,10 @@ export function ShopSalesForm({
               )}
               {has("cash_counted") && has("cash_in_bag") && (
                 <div className="flex justify-between">
-                  <span className="text-inkMuted">Coins left in the drawer</span>
-                  <span className="font-semibold" style={{ color: coins < 0 ? "var(--critical)" : undefined }}>
-                    {coins < 0 ? "Bag is more than the cash counted" : baht(coins)}
+                  <span className="text-inkMuted">{coins < 0 ? "Bag over the cash counted" : "Left in the drawer"}</span>
+                  <span className="font-semibold" style={{ color: coins < -SHOP_SALES_TOLERANCE ? "var(--critical)" : undefined }}>
+                    {baht(Math.abs(coins))}
+                    {coins < -SHOP_SALES_TOLERANCE ? " — check both amounts" : ""}
                   </span>
                 </div>
               )}

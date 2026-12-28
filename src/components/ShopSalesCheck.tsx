@@ -202,7 +202,7 @@ export async function ShopSalesCheck({ branches, branchSlug }: { branches: Branc
           {s && s.cash_in_bag != null ? (
             <>
               {baht(Number(s.cash_in_bag))}
-              <div className="text-[11px] text-inkMuted">coins {baht(Number(s.cash_counted) - Number(s.cash_in_bag))}</div>
+              <div className="text-[11px] text-inkMuted">{Number(s.cash_in_bag) > Number(s.cash_counted) ? "over by" : "coins"} {baht(Math.abs(Number(s.cash_counted) - Number(s.cash_in_bag)))}</div>
             </>
           ) : (
             <span className="text-inkMuted">—</span>
