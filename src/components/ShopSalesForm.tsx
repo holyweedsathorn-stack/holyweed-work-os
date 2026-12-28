@@ -186,6 +186,9 @@ export function ShopSalesForm({
   const walkinTotal = num("hostel_walkin_cash") + num("hostel_walkin_card") + num("hostel_walkin_promptpay");
   const drawerDiff = num("cash_counted") - num("cash");
   const coins = num("cash_counted") - num("cash_in_bag");
+  // The bag is short by about the walk-in cash: it was probably taken off by mistake.
+  const walkinCash = num("hostel_walkin_cash");
+  const walkinLeftOut = walkinCash > 0 && has("cash_in_bag") && coins >= walkinCash && coins - walkinCash <= SHOP_SALES_TOLERANCE;
 
   function submit(formData: FormData) {
     setError(null);
@@ -386,7 +389,7 @@ export function ShopSalesForm({
           <Amount
             name="cash_in_bag"
             label="Cash put in the money bag"
-            hint="Notes only. The coins stay in the drawer."
+            hint="All the notes, hostel walk-in cash too. Only the coins stay in the drawer."
           />
 
           {(silomTotal > 0 || has("cash_counted")) && (
@@ -418,6 +421,12 @@ export function ShopSalesForm({
                   <span className="font-semibold" style={{ color: coins < 0 ? "var(--critical)" : undefined }}>
                     {coins < 0 ? "Bag is more than the cash counted" : baht(coins)}
                   </span>
+                </div>
+              )}
+              {walkinLeftOut && (
+                <div className="font-semibold" style={{ color: "var(--critical)" }}>
+                  The bag is short by the hostel walk-in cash ({baht(walkinCash)}). If that cash is in the bag, add it to
+                  the money bag amount.
                 </div>
               )}
             </div>
