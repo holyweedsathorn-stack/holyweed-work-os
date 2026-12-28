@@ -125,6 +125,15 @@ h1, h2, h3 { text-wrap: balance; }
    stay zoomed with the edges cut off. 16px stops that; pinch-zoom still works. */
 @supports (-webkit-touch-callout: none) {
   input, select, textarea { font-size: 16px !important; }
+  /* The iPhone's own date box adds its padding on top of the width, so it
+     stuck out of its card and the whole page slid sideways. */
+  input[type="date"], input[type="datetime-local"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+    max-width: 100%;
+  }
+  input::-webkit-date-and-time-value { text-align: left; }
 }
 
 /* ---------------------------------------------------------------------------
