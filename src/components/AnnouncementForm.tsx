@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { sendAnnouncement } from "@/app/clock/announcement-actions";
+import { keepTyped } from "@/lib/form-submit";
 
 const inputClass =
   "w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent";
@@ -90,7 +91,7 @@ export function AnnouncementForm({ branches = [] }: { branches?: { slug: string;
       )}
 
       {open ? (
-        <form ref={formRef} action={submit} className="flex flex-col gap-3">
+        <form ref={formRef} onSubmit={keepTyped(submit)} className="flex flex-col gap-3">
           <fieldset className="text-[12px] font-semibold text-inkSecondary">
             <legend className="mb-1.5">Send to</legend>
             <input type="hidden" name="audience" value={audience} />

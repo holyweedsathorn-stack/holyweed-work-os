@@ -121,6 +121,12 @@ h1, h2, h3 { text-wrap: balance; }
   white-space: nowrap;
 }
 
+/* iPhones zoom the page in when a box with text under 16px is tapped, and
+   stay zoomed with the edges cut off. 16px stops that; pinch-zoom still works. */
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea { font-size: 16px !important; }
+}
+
 /* ---------------------------------------------------------------------------
    Print — the monthly report needs to come out as a clean PDF to send on.
    Anything that only makes sense on screen (sidebar, buttons, inputs) drops

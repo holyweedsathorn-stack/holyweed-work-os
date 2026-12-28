@@ -12,6 +12,7 @@ import {
   deleteStaff,
 } from "@/app/(app)/team/actions";
 import type { Branch, Employee } from "@/lib/types";
+import { keepTyped } from "@/lib/form-submit";
 
 type Invite = { name: string; url: string };
 
@@ -106,7 +107,7 @@ function StaffForm({
       <h3 className="font-display text-[15px] font-semibold mb-3">
         {editing ? `Edit ${employee!.full_name}` : "Add team member"}
       </h3>
-      <form action={submit} className="flex flex-col gap-3">
+      <form onSubmit={keepTyped(submit)} className="flex flex-col gap-3">
         {editing && <input type="hidden" name="id" value={employee!.id} />}
 
         <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
@@ -237,7 +238,7 @@ function PartnerForm({
       <p className="text-[12.5px] text-inkMuted mb-3">
         They see the dashboards, not the clock screen. No employee record is created.
       </p>
-      <form action={submit} className="flex flex-col gap-3">
+      <form onSubmit={keepTyped(submit)} className="flex flex-col gap-3">
         <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
           <Field label="Full name">
             <input name="full_name" required placeholder="e.g. Somsak P." className={inputClass} style={inputStyle} />
