@@ -14,6 +14,7 @@ import { createClient } from "@/lib/supabase/client";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { fmtTimeBKK } from "@/lib/types";
 import { shrinkPhoto } from "@/lib/shrink-photo";
+import { saveErrorText } from "@/lib/app-version";
 import { ShareToLine } from "@/components/ShareToLine";
 
 /**
@@ -203,7 +204,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
       setAi((prev) => ({ ...prev, [itemId]: { state: check.verdict === "match" ? "match" : "unchecked", reason: check.reason } }));
       applyPhoto(itemId, taken);
     } catch (e) {
-      setError(`Photo didn't upload: ${e instanceof Error ? e.message : "try again"}.`);
+      setError(saveErrorText(e, `Photo didn't upload: ${e instanceof Error ? e.message : "try again"}.`));
     } finally {
       setUploading((prev) => {
         const next = new Set(prev);
@@ -267,7 +268,7 @@ function ChecklistForm({ checklist }: { checklist: ShiftChecklistView }) {
         notNeeded: allItems.filter((it) => notNeeded.has(it.id) && !tickedIds.has(it.id)).map((it) => it.id),
         reasons: Object.fromEntries(untickedItems.map((it) => [it.id, reasons[it.id] ?? ""])),
         note,
-      });
+      }).catch((e) => ({ ok: false as const, error: saveErrorText(e, "That didn't send. Check your connection and try again.") }));
       if (!res.ok) {
         setError(res.error);
         return;

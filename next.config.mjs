@@ -1,5 +1,11 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The same value ends up in the phone's copy and on the server, so an open
+  // app can tell it is out of date (AppVersionWatcher). Empty off Vercel,
+  // which turns the check off.
+  env: {
+    NEXT_PUBLIC_APP_VERSION: process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || "",
+  },
   experimental: {
     serverActions: {
       // Marketing plan PDFs go through a server action as FormData; the
