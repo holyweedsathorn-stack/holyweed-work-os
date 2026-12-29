@@ -212,14 +212,14 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   const { data: bistroRows2 } = withBistro
     ? await admin
         .from("bistro_sales_daily")
-        .select("sale_date, cash, promptpay, grab, line_man")
+        .select("sale_date, cash, card, promptpay, grab, line_man")
         .eq("org_id", orgId)
         .gte("sale_date", range.from)
         .lte("sale_date", range.to)
     : { data: [] as any[] };
   const num = (v: unknown) => Number(v ?? 0) || 0;
   const bistroSales = (bistroRows2 ?? []).reduce(
-    (s: number, r: any) => s + num(r.cash) + num(r.promptpay) + num(r.grab) + num(r.line_man),
+    (s: number, r: any) => s + num(r.cash) + num(r.card) + num(r.promptpay) + num(r.grab) + num(r.line_man),
     0,
   );
   const rangeDays = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 864e5) + 1;
@@ -311,6 +311,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       facts: [
         ...([
           ["Cash", "cash"],
+          ["Card", "card"],
           ["PromptPay", "promptpay"],
           ["Grab", "grab"],
           ["LINE MAN", "line_man"],
