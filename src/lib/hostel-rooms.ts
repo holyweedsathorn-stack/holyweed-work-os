@@ -74,6 +74,27 @@ export function paymentForPmsChannel(channel: string): "ota_collect" | "cash" {
   return OTA_CHANNELS.has(channel) ? "ota_collect" : "cash";
 }
 
+/*
+ * A stay's bed_number holds every bed it has, in a dorm with one bed per guest: "3" or "3, 4, 5".
+ * "?" stands for a guest whose bed the PMS hasn't given yet (it couldn't be reached at check-in);
+ * the next sync fills those in.
+ */
+export const bedListText = (firstBed: string, guests: number) => [firstBed, ...Array(Math.max(0, guests - 1)).fill("?")].join(", ");
+export const bedsOnStay = (bedNumber: string | null | undefined) => (bedNumber ? bedNumber.split(",").map((b) => b.trim()).filter(Boolean) : []);
+/** "Bed 3" / "Beds 3, 4, 5". */
+export const bedText = (bedNumber: string | null | undefined) => `${bedsOnStay(bedNumber).length > 1 ? "Beds" : "Bed"} ${bedNumber || "—"}`;
+
+/** Like roomForPmsUnit, for a whole booking: bedNumber lists every bed it holds. */
+export function roomForPmsBooking(
+  b: { unit: { group: string; name: string }; beds?: { group: string; name: string }[] },
+  prop: HostelProp = "sathorn"
+): { room: HostelRoom | null; roomNumber: string; bedNumber: string } {
+  const first = roomForPmsUnit(b.unit, prop);
+  if (first.room?.type !== "dorm" || !b.beds || b.beds.length < 2) return first;
+  const beds = b.beds.map((x) => roomForPmsUnit(x, prop)).filter((r) => r.roomNumber === first.roomNumber && r.bedNumber);
+  return { ...first, bedNumber: beds.map((r) => r.bedNumber).join(", ") || first.bedNumber };
+}
+
 /**
  * Match a PMS unit ("Room 202", or "Dorm 201 · Bed 3") to this room list by
  * its room number (and bed number for a dorm bed). No match gives an empty

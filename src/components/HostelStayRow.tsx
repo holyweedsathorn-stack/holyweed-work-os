@@ -22,6 +22,7 @@ import {
 } from "@/app/clock/hostel-actions";
 import { deleteHostelStay } from "@/app/(app)/hostel/actions";
 import { fmtDate } from "@/lib/dates";
+import { bedText } from "@/lib/hostel-rooms";
 import { DateInput } from "@/components/DateInput";
 
 const BOOKING_LABELS: Record<BookingSource, string> = {
@@ -67,6 +68,11 @@ export type StayLike = {
   origin?: "workos" | "pms";
 };
 
+/** Asked before checking out a guest who is booked for longer. */
+export function leavingEarlyText(name: string, reason: string) {
+  return `${reason}\n\nCheck out ${name} now? The room or bed is then free for another guest from today. The price doesn't change; to lower it, edit the booking in the PMS.`;
+}
+
 function fmtShortDate(d: string): string {
   return fmtDate(d);
 }
@@ -99,7 +105,7 @@ export function HostelStayRow({
   const [extPaymentMethod, setExtPaymentMethod] = useState<PaymentMethod>("cash");
 
   const roomLabel =
-    stay.roomType === "dorm" ? `Room ${stay.roomNumber} · Bed ${stay.bedNumber ?? "—"}` : `Room ${stay.roomNumber}`;
+    stay.roomType === "dorm" ? `Room ${stay.roomNumber} · ${bedText(stay.bedNumber)}` : `Room ${stay.roomNumber}`;
 
   /**
    * Re-signs the photo's URL at the moment it's tapped, rather than trusting
@@ -124,7 +130,7 @@ export function HostelStayRow({
   function checkOut() {
     if (!confirm(`Check out ${stay.guestName || roomLabel}?`)) return;
     start(async () => {
-      await withBalanceCheck((allowBalance) => checkOutGuest(stay.id, { allowBalance }));
+      await withBalanceCheck((opts) => checkOutGuest(stay.id, opts));
     });
   }
 
@@ -150,7 +156,7 @@ export function HostelStayRow({
 
   function retryPms() {
     start(async () => {
-      await withBalanceCheck((allowBalance) => retryPmsSync(stay.id, { allowBalance }));
+      await withBalanceCheck((opts) => retryPmsSync(stay.id, opts));
     });
   }
 
@@ -175,14 +181,19 @@ export function HostelStayRow({
   /**
    * Runs a PMS-linked action. If the PMS says the guest still owes money,
    * show the amount and only go ahead (leaving the balance open in the PMS)
-   * once staff confirm.
+   * once staff confirm. Same for a guest leaving before their booked date.
    */
-  async function withBalanceCheck(run: (allowBalance: boolean) => Promise<PmsAwareResult>) {
-    let res = await run(false);
+  async function withBalanceCheck(run: (opts: { allowBalance?: boolean; allowEarly?: boolean }) => Promise<PmsAwareResult>) {
+    let res = await run({});
+    const allowEarly = !res.ok && !!res.leavingEarly;
+    if (allowEarly) {
+      if (!confirm(leavingEarlyText(stay.guestName || roomLabel, !res.ok ? res.error : ""))) return;
+      res = await run({ allowEarly });
+    }
     if (!res.ok && res.balanceDue != null) {
       const owed = `฿${res.balanceDue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
       if (!confirm(`${stay.guestName || roomLabel} still owes ${owed} in the PMS.\n\nTake payment first, or check out anyway and leave the balance open?`)) return;
-      res = await run(true);
+      res = await run({ allowEarly, allowBalance: true });
     }
     if (!res.ok) {
       alert(res.error ?? "Something went wrong.");

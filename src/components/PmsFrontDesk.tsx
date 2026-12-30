@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { checkOutGuest, checkOutPmsBooking, listPmsFrontDesk, undoGuestCheckIn, type PmsAwareResult, type PmsFrontDeskView } from "@/app/clock/hostel-actions";
 import { requestLineShare } from "@/components/ShareToLine";
+import { leavingEarlyText } from "@/components/HostelStayRow";
 import { HostelCheckinForm, type CheckinPrefill } from "@/components/HostelCheckinForm";
 import { paymentForPmsChannel, roomForPmsUnit, sourceForPmsChannel, type HostelProp } from "@/lib/hostel-rooms";
 import type { PmsBooking } from "@/lib/pms";
@@ -19,6 +20,7 @@ function toPrefill(b: PmsBooking, prop: HostelProp): CheckinPrefill {
     guestName: b.guestName,
     roomNumber,
     bedNumber,
+    guests: Math.max(1, b.bedsNeeded ?? b.guests),
     checkInDate: b.checkIn,
     expectedCheckoutDate: b.checkOut,
     bookingSource: sourceForPmsChannel(b.channel),
@@ -113,13 +115,19 @@ export function PmsFrontDesk() {
     setBusyOut(b.id);
     setOutError(null);
     try {
-      const run = (allowBalance: boolean): Promise<PmsAwareResult> =>
-        b.stayId ? checkOutGuest(b.stayId, { allowBalance }) : checkOutPmsBooking(b.id, { allowBalance });
-      let res = await run(false);
+      const run = (opts: { allowBalance?: boolean; allowEarly?: boolean }): Promise<PmsAwareResult> =>
+        b.stayId ? checkOutGuest(b.stayId, opts) : checkOutPmsBooking(b.id, opts);
+      let res = await run({});
+      // due today, but extended in the PMS since this list loaded
+      const allowEarly = !res.ok && !!res.leavingEarly;
+      if (allowEarly) {
+        if (!confirm(leavingEarlyText(name, !res.ok ? res.error : ""))) return;
+        res = await run({ allowEarly });
+      }
       if (!res.ok && res.balanceDue != null) {
         const owed = `฿${res.balanceDue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
         if (!confirm(`${name} still owes ${owed} in the PMS.\n\nTake payment first, or check out anyway and leave the balance open?`)) return;
-        res = await run(true);
+        res = await run({ allowEarly, allowBalance: true });
       }
       if (!res.ok) {
         setOutError(res.error);

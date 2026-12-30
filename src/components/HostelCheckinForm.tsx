@@ -135,6 +135,7 @@ export type CheckinPrefill = {
   guestName: string;
   roomNumber: string; // "" when the PMS unit doesn't match a room in this hostel's list
   bedNumber: string;
+  guests: number;
   checkInDate: string;
   expectedCheckoutDate: string;
   bookingSource: BookingSource | "";
@@ -169,6 +170,7 @@ export function HostelCheckinForm({
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [roomNumber, setRoomNumber] = useState(prefill?.roomNumber ?? "");
+  const [guests, setGuests] = useState(String(prefill?.guests ?? 1));
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(prefill?.paymentMethod ?? "cash");
   const [amountThb, setAmountThb] = useState("");
   const [bookingSource, setBookingSource] = useState<string>(prefill?.bookingSource ?? "");
@@ -194,6 +196,7 @@ export function HostelCheckinForm({
   function reset() {
     formRef.current?.reset();
     setRoomNumber("");
+    setGuests("1");
     setPaymentMethod("cash");
     setAmountThb("");
     setBookingSource("");
@@ -337,7 +340,7 @@ export function HostelCheckinForm({
             </label>
             {selectedRoom?.type === "dorm" && (
               <label className="text-[12px] font-semibold text-inkSecondary block">
-                Bed
+                {Number(guests) > 1 ? "First bed" : "Bed"}
                 <select
                   key={roomNumber}
                   name="bed_number"
@@ -358,6 +361,31 @@ export function HostelCheckinForm({
               </label>
             )}
           </div>
+
+          {selectedRoom?.type === "dorm" && (
+            <label className="text-[12px] font-semibold text-inkSecondary block">
+              Number of guests
+              <input
+                name="guests"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={selectedRoom.beds}
+                step={1}
+                required
+                value={guests}
+                onChange={(e) => setGuests(e.target.value)}
+                className="w-full rounded-[9px] border px-3 text-[14px] outline-none focus:border-accent mt-1.5"
+                style={{ borderColor: "var(--line-strong)", background: "var(--surface)", minHeight: 46 }}
+              />
+              {Number(guests) > 1 && (
+                <span className="block text-[12px] font-normal text-inkMuted mt-1.5">
+                  Each guest gets a bed. The other {Number(guests) - 1} {Number(guests) === 2 ? "is" : "are"} given free beds in
+                  room {selectedRoom.number} automatically; the log shows which.
+                </span>
+              )}
+            </label>
+          )}
 
           {prefill ? (
             <div className="text-[12px] font-semibold text-inkSecondary">

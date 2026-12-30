@@ -1,5 +1,5 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { HOSTEL_ROOMS_BY_PROP, paymentForPmsChannel, propForBranchSlug, roomForPmsUnit, sourceForPmsChannel, type HostelProp } from "@/lib/hostel-rooms";
+import { HOSTEL_ROOMS_BY_PROP, bedsOnStay, paymentForPmsChannel, propForBranchSlug, roomForPmsBooking, sourceForPmsChannel, type HostelProp } from "@/lib/hostel-rooms";
 import { pmsCancel, pmsSetStatus, pmsSync, pmsWalkIn, type PmsSyncBooking } from "@/lib/pms";
 
 /**
@@ -115,7 +115,8 @@ export async function pushStayToPms(
       prop: propOf(stay.branch_id),
       guestName: stay.guest_name,
       roomNumber: stay.room_number,
-      bedNumber: stay.bed_number,
+      bedNumber: bedsOnStay(stay.bed_number)[0] ?? null,
+      guests: Math.max(1, bedsOnStay(stay.bed_number).length),
       checkIn: bangkokDate(stay.checked_in_at),
       checkOut: stay.expected_checkout_date,
       bookingSource: stay.booking_source,
@@ -138,6 +139,7 @@ export async function pushStayToPms(
     action: stay.checked_out_at ? "check_out" : "check_in",
     staffName,
     allowBalance,
+    allowEarly: true, // staff already pressed Check out here
   });
   if (!pms.ok && pms.code === "balance_due") return { ok: false, error: pms.message, balanceDue: pms.balance ?? 0 };
   if (!pms.ok) return { ok: false, error: `PMS: ${pms.message}` };
@@ -281,7 +283,7 @@ function patchFromPms(stay: StayRow, b: PmsSyncBooking, hostels: HostelBranches)
     patch.checked_out_employee_name = null;
   }
   if (b.checkOut && b.checkOut !== stay.expected_checkout_date) patch.expected_checkout_date = b.checkOut;
-  const r = roomForPmsUnit(b.unit, prop);
+  const r = roomForPmsBooking(b, prop);
   if (sameHostel && r.room && (r.roomNumber !== stay.room_number || (r.bedNumber || null) !== stay.bed_number)) {
     patch.room_number = r.roomNumber;
     patch.room_type = r.room.type;
@@ -294,7 +296,7 @@ function patchFromPms(stay: StayRow, b: PmsSyncBooking, hostels: HostelBranches)
 
 /** A new log entry for a guest checked in on the PMS (no photos, no Work OS staff member). */
 function stayFromPms(orgId: string, branchId: string, prop: HostelProp, b: PmsSyncBooking) {
-  const r = roomForPmsUnit(b.unit, prop);
+  const r = roomForPmsBooking(b, prop);
   const source = sourceForPmsChannel(b.channel);
   return {
     org_id: orgId,
