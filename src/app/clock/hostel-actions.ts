@@ -5,7 +5,7 @@ import { requireEmployee, requireEmployeeOrManager } from "@/lib/guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkingBranch } from "@/lib/working-branch";
 import { notifyManagers } from "@/lib/notify";
-import { findHostelRoom, type HostelProp } from "@/lib/hostel-rooms";
+import { bedListText, bedText, findHostelRoom, roomForPmsBooking, type HostelProp } from "@/lib/hostel-rooms";
 import { addDays } from "@/lib/types";
 import { pmsExtend, pmsFrontDesk, pmsSetStatus, pmsWalkIn, type PmsBooking, type PmsErrorCode } from "@/lib/pms";
 import { bangkokDate, cancelStay, hostelBranches, pushStayToPms, syncHostelWithPms, takeOverPmsStay, undoCheckIn } from "@/lib/hostel-pms-sync";
@@ -24,11 +24,12 @@ export type Result = { ok: true } | { ok: false; error: string };
  * Check-out / PMS retry result. `warning` means it worked here but the PMS
  * wasn't updated (shown to staff, and saved on the stay for a retry).
  * `balanceDue` means the PMS says the guest still owes money: ask, then
- * call again with allowBalance.
+ * call again with allowBalance. `leavingEarly` means they are booked for
+ * longer: ask, then call again with allowEarly.
  */
 export type PmsAwareResult =
   | { ok: true; warning?: string; shareText?: string }
-  | { ok: false; error: string; balanceDue?: number };
+  | { ok: false; error: string; balanceDue?: number; leavingEarly?: boolean };
 
 /** Check-in result: on success, the report staff share to the LINE group. */
 export type CheckInResult = { ok: true; shareText: string } | { ok: false; error: string };
@@ -67,7 +68,7 @@ async function branchNameOf(branchId: string | null | undefined) {
   return (data?.name as string) ?? "";
 }
 const roomText = (roomNumber: string, bedNumber: string | null | undefined) =>
-  bedNumber ? `Room ${roomNumber} · Bed ${bedNumber}` : `Room ${roomNumber}`;
+  bedNumber ? `Room ${roomNumber} · ${bedText(bedNumber)}` : `Room ${roomNumber}`;
 
 const BOOKING_SOURCES = new Set<BookingSource>([
   "booking_com",
@@ -118,13 +119,21 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
   const roomType: RoomType = room.type;
 
   const bedNumberRaw = String(formData.get("bed_number") || "").trim().slice(0, 40);
-  let bedNumber: string | null = null;
+  let bedNumber: string | null = null; // the bed staff picked, until the PMS says which beds the booking got
+  let guests = 1; // dorms: one bed each
   if (roomType === "dorm") {
     const bedNum = Number(bedNumberRaw);
     if (!bedNumberRaw || !Number.isInteger(bedNum) || bedNum < 1 || bedNum > (room.beds ?? 0)) {
       return { ok: false, error: `Choose a bed number (1–${room.beds ?? "?"}) for room ${room.number}.` };
     }
     bedNumber = bedNumberRaw;
+    const guestsRaw = String(formData.get("guests") || "").trim();
+    if (guestsRaw) {
+      guests = Number(guestsRaw);
+      if (!Number.isInteger(guests) || guests < 1 || guests > (room.beds ?? 0)) {
+        return { ok: false, error: `Room ${room.number} has ${room.beds ?? "?"} beds, one per guest. Check the number of guests.` };
+      }
+    }
   }
 
   const bookingSource = String(formData.get("booking_source") || "");
@@ -198,6 +207,7 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
   let pmsBookingId = String(formData.get("pms_booking_id") || "").trim().slice(0, 100) || null;
   let pmsRef: string | null = null;
   let pmsSyncError: string | null = null;
+  let pmsBooking: PmsBooking | null = null;
   if (!pmsBookingId) {
     // Typed by hand: the PMS checks in the booking it already has for this
     // guest, or creates one (already checked in) -- also before any upload,
@@ -206,6 +216,7 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
       stayId,
       prop,
       guestName,
+      guests,
       roomNumber,
       bedNumber,
       checkIn: checkInDate,
@@ -218,6 +229,7 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
       staffName: guard.fullName,
     });
     if (pms.ok) {
+      pmsBooking = pms.booking;
       pmsBookingId = pms.booking.id;
       pmsRef = pms.booking.ref;
       // Matched a guest the PMS already had in house (same name): this check-in replaces the
@@ -238,9 +250,17 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
       .maybeSingle();
     if (existing) return { ok: false, error: "This booking is already in the hostel log." };
 
-    const pms = await pmsSetStatus({ bookingId: pmsBookingId, action: "check_in", staffName: guard.fullName });
+    const pms = await pmsSetStatus({ bookingId: pmsBookingId, action: "check_in", staffName: guard.fullName, ...(roomType === "dorm" ? { guests, roomNumber, bedNumber } : {}) });
     if (!pms.ok) return { ok: false, error: `PMS: ${pms.message}` };
+    pmsBooking = pms.booking;
     pmsRef = pms.booking.ref;
+  }
+
+  // A dorm check-in holds one bed per guest: log the beds the PMS gave this booking. If it couldn't be
+  // reached, the other beds are "?" until the retry gets them.
+  if (roomType === "dorm" && bedNumber) {
+    const given = pmsBooking ? roomForPmsBooking(pmsBooking, prop) : null;
+    bedNumber = given?.roomNumber === roomNumber && given.bedNumber ? given.bedNumber : bedListText(bedNumber, guests);
   }
 
   const extOf = (name: string) => (name.match(/\.[a-zA-Z0-9]+$/)?.[0] || ".jpg").toLowerCase();
@@ -338,7 +358,7 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
     orgId: guard.orgId,
     kind: "hostel_checkin",
     title: `${guard.fullName} checked in a guest`,
-    body: `${roomType === "dorm" ? `Room ${roomNumber}, bed ${bedNumber}` : `Room ${roomNumber}`}${
+    body: `${roomType === "dorm" ? roomText(roomNumber, bedNumber) : `Room ${roomNumber}`}${
       guestName ? ` — ${guestName}` : ""
     }`,
     link: "/hostel",
@@ -366,7 +386,7 @@ export async function checkInGuest(formData: FormData): Promise<CheckInResult> {
 /** Mark a guest as checked out — whoever's at the desk when they leave, not necessarily who checked them in. */
 export async function checkOutGuest(
   stayId: string,
-  opts: { allowBalance?: boolean } = {}
+  opts: { allowBalance?: boolean; allowEarly?: boolean } = {}
 ): Promise<PmsAwareResult> {
   const guard = await requireEmployee("clock.checkOutGuest");
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -381,8 +401,8 @@ export async function checkOutGuest(
   if (!stay || stay.org_id !== guard.orgId) return { ok: false, error: "Guest record not found." };
   if (stay.checked_out_at) return { ok: false, error: "Already checked out." };
 
-  // Linked to a PMS booking: check out there first. Money owed, an early
-  // departure or a closed month stops it (staff confirm / use the PMS). The
+  // Linked to a PMS booking: check out there first. Money owed or an early
+  // departure asks staff first; a closed month stops it. The
   // PMS being down never stops a guest from leaving -- it's checked out here
   // and flagged for a retry instead.
   let pmsUpdate: { pms_synced_at: string | null; pms_sync_error: string | null } | null = null;
@@ -392,7 +412,9 @@ export async function checkOutGuest(
       action: "check_out",
       staffName: guard.fullName,
       allowBalance: opts.allowBalance === true,
+      allowEarly: opts.allowEarly === true,
     });
+    if (!pms.ok && pms.code === "early_departure") return { ok: false, error: pms.message, leavingEarly: true };
     if (!pms.ok && pms.code === "balance_due") return { ok: false, error: pms.message, balanceDue: pms.balance ?? 0 };
     if (!pms.ok && BLOCKING.has(pms.code)) return { ok: false, error: `PMS: ${pms.message}` };
     pmsUpdate = pms.ok
@@ -435,18 +457,19 @@ export async function checkOutGuest(
 /**
  * Check out a PMS guest who has no open entry in the hostel log (checked in
  * on the PMS itself, or marked in house there by an import). Only the PMS
- * changes. Money owed asks first (call again with allowBalance); an early
- * departure or a closed month has to be done in the PMS.
+ * changes. Money owed or leaving early asks first (call again with
+ * allowBalance / allowEarly); a closed month has to be done in the PMS.
  */
 export async function checkOutPmsBooking(
   bookingId: string,
-  opts: { allowBalance?: boolean } = {}
+  opts: { allowBalance?: boolean; allowEarly?: boolean } = {}
 ): Promise<PmsAwareResult> {
   const guard = await requireEmployee("clock.checkOutPmsBooking");
   if (!guard.ok) return { ok: false, error: guard.error };
   if (!bookingId) return { ok: false, error: "Booking not found." };
 
-  const pms = await pmsSetStatus({ bookingId, action: "check_out", staffName: guard.fullName, allowBalance: opts.allowBalance === true });
+  const pms = await pmsSetStatus({ bookingId, action: "check_out", staffName: guard.fullName, allowBalance: opts.allowBalance === true, allowEarly: opts.allowEarly === true });
+  if (!pms.ok && pms.code === "early_departure") return { ok: false, error: pms.message, leavingEarly: true };
   if (!pms.ok && pms.code === "balance_due") return { ok: false, error: pms.message, balanceDue: pms.balance ?? 0 };
   if (!pms.ok) return { ok: false, error: `PMS: ${pms.message}` };
 
@@ -483,15 +506,15 @@ export async function undoGuestCheckIn(ids: { stayId?: string | null; bookingId?
 }
 
 /** PMS answers that need a person (or the PMS itself) before the change can go through. */
-const BLOCKING = new Set<PmsErrorCode>(["early_departure", "month_closed"]);
+const BLOCKING = new Set<PmsErrorCode>(["month_closed"]);
 
 /**
  * Walk-in answers that mean staff must change something before checking in
- * (the room/bed is booked in the PMS, or several PMS bookings could be this
+ * (the room/bed is booked in the PMS, there aren't enough free beds, or several PMS bookings could be this
  * guest). Anything else -- PMS down, room not found -- never stops the
  * check-in; the stay is saved and flagged "PMS not updated" for a retry.
  */
-const WALK_IN_BLOCKING = new Set<PmsErrorCode>(["room_taken", "duplicate_guest"]);
+const WALK_IN_BLOCKING = new Set<PmsErrorCode>(["room_taken", "not_enough_beds", "duplicate_guest"]);
 
 /**
  * Send a stay's check-in / check-out to the PMS again, after it couldn't

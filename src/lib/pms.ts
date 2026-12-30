@@ -26,6 +26,10 @@ export type PmsBooking = {
   channelLabel: string;
   otaRef: string;
   unit: { id: string; label: string; type: string; group: string; name: string };
+  /** Every bed the booking holds (a dorm booking has one per guest), `unit` first. Newer PMS versions only. */
+  beds?: { id: string; group: string; name: string }[];
+  /** Arrivals only: how many dorm beds checking this booking in takes. Newer PMS versions only. */
+  bedsNeeded?: number;
   balance: number;
   notes: string;
   checkedInAt?: string | null;
@@ -55,6 +59,7 @@ export type PmsErrorCode =
   | "balance_due"
   | "month_closed"
   | "room_taken"
+  | "not_enough_beds"
   | "duplicate_guest"
   | "no_unit"
   | "ambiguous_unit"
@@ -117,13 +122,21 @@ export function pmsFrontDesk(prop = "sathorn"): Promise<PmsResult<PmsFrontDesk>>
 /**
  * Mark a PMS booking checked in or out. Safe to repeat: a booking already
  * in that state comes back ok with `already: true`. Checking out a guest
- * who still owes money fails with "balance_due" unless allowBalance is set.
+ * who still owes money fails with "balance_due" unless allowBalance is set,
+ * and one leaving before their booked date with "early_departure" unless
+ * allowEarly is set (the price stays; the room or bed is free from today).
+ * Checking in to a dorm takes one free bed per guest (`guests`), starting
+ * with the bed given, all in the same dorm.
  */
 export function pmsSetStatus(input: {
   bookingId: string;
   action: "check_in" | "check_out" | "undo_check_in";
   staffName: string;
   allowBalance?: boolean;
+  allowEarly?: boolean;
+  guests?: number;
+  roomNumber?: string;
+  bedNumber?: string | null;
 }): Promise<PmsResult<{ already?: boolean; booking: PmsBooking }>> {
   return call("/api/workos/booking-status", { method: "POST", body: JSON.stringify(input) });
 }
@@ -183,6 +196,8 @@ export function pmsWalkIn(input: {
   stayId: string;
   prop: string;
   guestName: string | null;
+  /** Dorms: one bed is taken per guest. */
+  guests?: number;
   roomNumber: string;
   bedNumber: string | null;
   checkIn: string;
