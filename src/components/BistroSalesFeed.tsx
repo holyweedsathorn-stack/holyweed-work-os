@@ -37,7 +37,7 @@ export async function BistroSalesFeed() {
               <span className="text-[13px] font-semibold num">{fmtTHB(r.total)}</span>
             </div>
             <div className="text-[11.5px] text-inkMuted num">
-              Cash {fmtTHB(r.cash)} · PromptPay {fmtTHB(r.promptpay)} · Grab {fmtTHB(r.grab)} · LINE MAN{" "}
+              Cash {fmtTHB(r.cash)} · Card {fmtTHB(r.card)} · PromptPay {fmtTHB(r.promptpay)} · Grab {fmtTHB(r.grab)} · LINE MAN{" "}
               {fmtTHB(r.lineMan)}
             </div>
             {r.notes && <div className="text-[11.5px] text-inkMuted mt-0.5">{r.notes}</div>}

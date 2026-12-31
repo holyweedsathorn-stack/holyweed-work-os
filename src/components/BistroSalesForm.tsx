@@ -42,7 +42,7 @@ function NumberField({
 }
 
 /**
- * End-of-day Bistro sales entry: cash, PromptPay, Grab, LINE MAN, kept as
+ * End-of-day Bistro sales entry: cash, card, PromptPay, Grab, LINE MAN, kept as
  * separate fields because they land in completely different places --
  * PromptPay hits the SAME bank account as the Sathorn dispensary (see the
  * reconciliation page), while Grab/LINE MAN are paid out separately by
@@ -58,6 +58,7 @@ export function BistroSalesForm() {
 
   const [saleDate, setSaleDate] = useState(bangkokToday());
   const [cash, setCash] = useState("");
+  const [card, setCard] = useState("");
   const [promptpay, setPromptpay] = useState("");
   const [grab, setGrab] = useState("");
   const [lineMan, setLineMan] = useState("");
@@ -80,6 +81,7 @@ export function BistroSalesForm() {
   function reset() {
     setSaleDate(bangkokToday());
     setCash("");
+    setCard("");
     setPromptpay("");
     setGrab("");
     setLineMan("");
@@ -92,10 +94,11 @@ export function BistroSalesForm() {
     setError(null);
     const n = (s: string) => (s.trim() ? Number(s) : 0);
     const cashN = n(cash);
+    const cardN = n(card);
     const promptpayN = n(promptpay);
     const grabN = n(grab);
     const lineManN = n(lineMan);
-    if (![cashN, promptpayN, grabN, lineManN].every((v) => Number.isFinite(v))) {
+    if (![cashN, cardN, promptpayN, grabN, lineManN].every((v) => Number.isFinite(v))) {
       setError("Something about those amounts didn't add up.");
       return;
     }
@@ -111,6 +114,7 @@ export function BistroSalesForm() {
       const res = await recordBistroSales({
         saleDate,
         cash: cashN,
+        card: cardN,
         promptpay: promptpayN,
         grab: grabN,
         lineMan: lineManN,
@@ -180,6 +184,7 @@ export function BistroSalesForm() {
 
           <div className="grid gap-3 grid-cols-2">
             <NumberField label="Cash" value={cash} onChange={setCash} />
+            <NumberField label="Card" value={card} onChange={setCard} />
             <NumberField label="PromptPay" value={promptpay} onChange={setPromptpay} />
             <NumberField label="Grab" value={grab} onChange={setGrab} />
             <NumberField label="LINE MAN" value={lineMan} onChange={setLineMan} />
@@ -289,7 +294,7 @@ export function BistroSalesForm() {
 
       {!open && !sent && (
         <p className="text-[13px] text-inkMuted m-0">
-          Cash, PromptPay, Grab and LINE MAN totals for the day — PromptPay
+          Cash, card, PromptPay, Grab and LINE MAN totals for the day — PromptPay
           feeds straight into the bank reconciliation.
         </p>
       )}

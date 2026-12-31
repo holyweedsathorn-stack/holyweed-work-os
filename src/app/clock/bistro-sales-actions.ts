@@ -25,6 +25,8 @@ export type Result = { ok: true } | { ok: false; error: string };
 export async function recordBistroSales(input: {
   saleDate: string;
   cash: number;
+  /** Missing when an app copy from before card was added sends the day; the saved amount then stays. */
+  card?: number;
   promptpay: number;
   grab: number;
   lineMan: number;
@@ -37,10 +39,10 @@ export async function recordBistroSales(input: {
   const saleDate = input.saleDate.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return { ok: false, error: "That date doesn't look right." };
 
-  const { cash, promptpay, grab, lineMan } = input;
-  const allFinite = [cash, promptpay, grab, lineMan].every((n) => Number.isFinite(n));
+  const { cash, card, promptpay, grab, lineMan } = input;
+  const allFinite = [cash, card ?? 0, promptpay, grab, lineMan].every((n) => Number.isFinite(n));
   if (!allFinite) return { ok: false, error: "Something about those amounts didn't add up." };
-  if (cash < 0 || promptpay < 0 || grab < 0 || lineMan < 0) {
+  if (cash < 0 || (card ?? 0) < 0 || promptpay < 0 || grab < 0 || lineMan < 0) {
     return { ok: false, error: "Amounts can't be negative." };
   }
 
@@ -76,6 +78,7 @@ export async function recordBistroSales(input: {
       org_id: guard.orgId,
       sale_date: saleDate,
       cash,
+      ...(card === undefined ? {} : { card }),
       promptpay,
       grab,
       line_man: lineMan,
@@ -104,6 +107,7 @@ export type BistroSalesEntry = {
   id: string;
   saleDate: string;
   cash: number;
+  card: number;
   promptpay: number;
   grab: number;
   lineMan: number;
@@ -127,7 +131,7 @@ export async function listRecentBistroSales(): Promise<BistroSalesEntry[] | { er
   const admin = createAdminClient();
   const { data: rows, error } = await admin
     .from("bistro_sales_daily")
-    .select("id, sale_date, cash, promptpay, grab, line_man, notes, photo_paths, recorded_by_name, updated_at")
+    .select("id, sale_date, cash, card, promptpay, grab, line_man, notes, photo_paths, recorded_by_name, updated_at")
     .eq("org_id", guard.orgId)
     .order("sale_date", { ascending: false })
     .limit(30);
@@ -136,6 +140,7 @@ export async function listRecentBistroSales(): Promise<BistroSalesEntry[] | { er
 
   return rows.map((r) => {
     const cash = Number(r.cash);
+    const card = Number(r.card);
     const promptpay = Number(r.promptpay);
     const grab = Number(r.grab);
     const lineMan = Number(r.line_man);
@@ -143,10 +148,11 @@ export async function listRecentBistroSales(): Promise<BistroSalesEntry[] | { er
       id: r.id as string,
       saleDate: r.sale_date as string,
       cash,
+      card,
       promptpay,
       grab,
       lineMan,
-      total: cash + promptpay + grab + lineMan,
+      total: cash + card + promptpay + grab + lineMan,
       notes: r.notes as string | null,
       photoCount: ((r.photo_paths as string[] | null) ?? []).length,
       recordedByName: r.recorded_by_name as string,

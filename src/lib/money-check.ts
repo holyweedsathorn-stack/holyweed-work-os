@@ -36,7 +36,8 @@ export type MoneyRow = {
 export type CardDay = {
   date: string; // payout date
   payout: number;
-  silomCard: number; // Silom card sales the payout covers
+  cardSales: number; // card sales the payout covers: Silom plus Holy Bistro
+  bistroCard: number; // Holy Bistro's part, logged by its staff
   covers: string; // "18 Dec" or "15–17 Dec"
   /** Payout dates added together in this row: one day's sales paid in parts. */
   paidOn: string[];
@@ -48,7 +49,7 @@ export type MoneyCheckData = {
   out: MoneyRow[];
   inn: MoneyRow[];
   /** Totals leave out rows with a missing Silom payment split. */
-  card: { days: CardDay[]; payout: number; silomCard: number; splitMissing: string[] };
+  card: { days: CardDay[]; payout: number; cardSales: number; splitMissing: string[] };
   accounts: { id: string; label: string; role: string | null; last: string | null }[];
 };
 
@@ -200,10 +201,11 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
     return { ...base, status: "needs", reason: "Needs a slip" };
   });
 
-  // Card machine payouts vs Silom card sales. The machine pays a day's card
+  // Card machine payouts vs card sales: Silom's, plus Holy Bistro's, which
+  // go through the same machine but not through Silom. The machine pays a day's card
   // sales out two days later (sales on the 7th arrive on the 9th), minus
   // the bank's 2–3% fee; when no payout lands that day they roll into the
-  // next one. So each Silom card day goes to the first payout on or after
+  // next one. So each day's card sales go to the first payout on or after
   // the day + 2. Card days too recent to have been paid out yet are left
   // out of the totals.
   const payouts = rows
@@ -230,6 +232,19 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
       cardByDay.set(s.sale_date, (cardByDay.get(s.sale_date) ?? 0) + (Number(s.card) || 0));
       if (s.cash == null && s.card == null && s.promptpay == null && s.delivery == null) noSplit.add(s.sale_date);
     }
+    const bistroRows = await all<any>((f, t) =>
+      admin
+        .from("bistro_sales_daily")
+        .select("sale_date, card")
+        .eq("org_id", orgId)
+        .gt("card", 0)
+        .gte("sale_date", from)
+        .lte("sale_date", to)
+        .order("sale_date")
+        .range(f, t)
+    );
+    const bistroByDay = new Map<string, number>(bistroRows.map((b) => [b.sale_date, Number(b.card) || 0]));
+    for (const [day, amt] of bistroByDay) cardByDay.set(day, (cardByDay.get(day) ?? 0) + amt);
     // Payouts on the same date are added together.
     const byDate = new Map<string, number>();
     for (const p of payouts) byDate.set(p.date, (byDate.get(p.date) ?? 0) + p.amount);
@@ -340,7 +355,8 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
       return {
         date: d.dates[d.dates.length - 1],
         payout: d.payout,
-        silomCard: d.silom,
+        cardSales: d.silom,
+        bistroCard: c.reduce((t, day) => t + (bistroByDay.get(day) ?? 0), 0),
         covers: c.length === 0 ? "" : c.length === 1 ? c[0] : `${c[0]}|${c[c.length - 1]}`,
         paidOn: d.dates,
         splitMissing: d.missing,
@@ -355,7 +371,7 @@ export async function loadMoneyCheck(admin: SupabaseClient, orgId: string): Prom
     card: {
       days: days.reverse(),
       payout: complete.reduce((t, d) => t + d.payout, 0),
-      silomCard: complete.reduce((t, d) => t + d.silomCard, 0),
+      cardSales: complete.reduce((t, d) => t + d.cardSales, 0),
       splitMissing: days.flatMap((d) => d.splitMissing).sort(),
     },
     accounts,

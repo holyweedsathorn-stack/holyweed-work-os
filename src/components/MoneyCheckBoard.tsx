@@ -30,7 +30,7 @@ export function MoneyCheckBoard({ data, slipUrls }: { data: MoneyCheckData; slip
   const [onlyOpen, setOnlyOpen] = useState(true);
   const outNeeds = data.out.filter((r) => r.status === "needs");
   const inNeeds = data.inn.filter((r) => r.status === "needs");
-  const fee = data.card.silomCard > 0 ? 1 - data.card.payout / data.card.silomCard : null;
+  const fee = data.card.cardSales > 0 ? 1 - data.card.payout / data.card.cardSales : null;
 
   const rows = tab === "out" ? data.out : data.inn;
   const list = onlyOpen ? rows.filter((r) => r.status === "needs") : rows;
@@ -58,12 +58,12 @@ export function MoneyCheckBoard({ data, slipUrls }: { data: MoneyCheckData; slip
         <Tile
           on={tab === "card"}
           onClick={() => setTab("card")}
-          title="Card machine vs Silom"
+          title="Card machine vs sales"
           value={fee == null ? "—" : fee >= 0 ? `${(fee * 100).toFixed(1)}% less` : `${(-fee * 100).toFixed(1)}% more`}
           bad={fee != null && (fee < 0 || fee > 0.04)}
           sub={
             data.card.days.length
-              ? `Paid out ${fmtTHB(data.card.payout)} for ${fmtTHB(data.card.silomCard)} of card sales`
+              ? `Paid out ${fmtTHB(data.card.payout)} for ${fmtTHB(data.card.cardSales)} of card sales`
               : "Upload the SCB statement to see this"
           }
         />
@@ -282,29 +282,29 @@ function Row({ r, slipUrl }: { r: MoneyRow; slipUrl?: string }) {
 
 function CardCard({ data }: { data: MoneyCheckData }) {
   const fmtCovers = (c: string) => {
-    if (!c) return "no Silom card sales";
+    if (!c) return "no card sales";
     const [a, b] = c.split("|");
     return b ? `${fmtDateBKK(a)} – ${fmtDateBKK(b)}` : fmtDateBKK(a);
   };
   return (
     <div className="card">
-      <h3 className="font-display text-[15px] font-semibold mb-1">Card machine payouts vs Silom card sales</h3>
+      <h3 className="font-display text-[15px] font-semibold mb-1">Card machine payouts vs card sales</h3>
       <p className="text-[12.5px] text-inkMuted mb-3">
         The card machine pays each day&apos;s card sales out two days later, minus the bank&apos;s fee of about 2–3%
-        (sales on the 7th arrive on the 9th; days with no payout roll into the next one). A row in red means Silom&apos;s
-        card sales for those days don&apos;t match what the machine paid: a card payment was rung up as cash or
-        PromptPay in Silom, or the other way round.
+        (sales on the 7th arrive on the 9th; days with no payout roll into the next one). Card sales are Silom&apos;s plus Holy
+        Bistro&apos;s, which uses the same machine. A row in red means they don&apos;t match what the machine paid: a
+        card payment was rung up as cash or PromptPay, the other way round, or Bistro card sales weren&apos;t logged.
       </p>
-      {data.card.silomCard > 0 && (
+      {data.card.cardSales > 0 && (
         <div
           className="rounded-[10px] px-3 py-2.5 mb-3 text-[13px]"
           style={{
-            background: data.card.payout > data.card.silomCard ? "var(--critical-soft)" : "var(--good-soft)",
+            background: data.card.payout > data.card.cardSales ? "var(--critical-soft)" : "var(--good-soft)",
           }}
         >
-          <b>Total:</b> payouts {fmtTHB(data.card.payout)} vs Silom card sales {fmtTHB(data.card.silomCard)}.{" "}
-          {data.card.payout > data.card.silomCard
-            ? `The card machine paid out ${fmtTHB(data.card.payout - data.card.silomCard)} more than Silom recorded as card, before the fee. Some card payments were probably rung up as cash or PromptPay in Silom, so ask staff to pick Card in Silom whenever the customer pays on the machine.`
+          <b>Total:</b> payouts {fmtTHB(data.card.payout)} vs card sales {fmtTHB(data.card.cardSales)}.{" "}
+          {data.card.payout > data.card.cardSales
+            ? `The card machine paid out ${fmtTHB(data.card.payout - data.card.cardSales)} more than the card sales recorded, before the fee. Some card payments were probably rung up as cash or PromptPay in Silom, or Bistro card sales weren't logged. Ask staff to pick Card in Silom, or fill in Card on the Bistro form, whenever the customer pays on the machine.`
             : "That's in line with the bank's fee."}
           {data.card.splitMissing.length > 0 &&
             ` Left out of the total: ${data.card.splitMissing.map((d) => fmtDateBKK(d)).join(", ")}, which ${
@@ -323,13 +323,13 @@ function CardCard({ data }: { data: MoneyCheckData }) {
               <th className="pb-2 font-semibold">Paid out</th>
               <th className="pb-2 font-semibold">For sales on</th>
               <th className="pb-2 font-semibold text-right">Payout</th>
-              <th className="pb-2 font-semibold text-right">Silom card</th>
+              <th className="pb-2 font-semibold text-right">Card sales</th>
               <th className="pb-2 font-semibold text-right">Check</th>
             </tr>
           </thead>
           <tbody>
             {data.card.days.map((d) => {
-              const less = d.silomCard > 0 ? 1 - d.payout / d.silomCard : null;
+              const less = d.cardSales > 0 ? 1 - d.payout / d.cardSales : null;
               const odd = less == null || less < 0 || less > 0.04;
               const noSplit = d.splitMissing.length > 0;
               return (
@@ -340,7 +340,10 @@ function CardCard({ data }: { data: MoneyCheckData }) {
                   </td>
                   <td className="py-1.5 num text-inkMuted">{fmtCovers(d.covers)}</td>
                   <td className="py-1.5 num text-right">{fmtTHB(d.payout)}</td>
-                  <td className="py-1.5 num text-right">{fmtTHB(d.silomCard)}</td>
+                  <td className="py-1.5 num text-right">
+                    {fmtTHB(d.cardSales)}
+                    {d.bistroCard > 0 && <div className="text-[11px] text-inkMuted">Bistro {fmtTHB(d.bistroCard)}</div>}
+                  </td>
                   <td
                     className="py-1.5 num text-right font-semibold"
                     style={{ color: noSplit ? "var(--warning)" : odd ? "var(--critical)" : "var(--good)" }}
@@ -348,9 +351,9 @@ function CardCard({ data }: { data: MoneyCheckData }) {
                     {noSplit
                       ? `Silom split missing for ${d.splitMissing.map((x) => fmtDateBKK(x)).join(", ")}`
                       : less == null
-                      ? `+${fmtTHB(d.payout)} not in Silom`
+                      ? `+${fmtTHB(d.payout)} not recorded`
                       : odd
-                        ? `${d.payout > d.silomCard ? "+" : "−"}${fmtTHB(Math.abs(d.payout - d.silomCard))}`
+                        ? `${d.payout > d.cardSales ? "+" : "−"}${fmtTHB(Math.abs(d.payout - d.cardSales))}`
                         : `fee ${(less * 100).toFixed(1)}% ✓`}
                   </td>
                 </tr>

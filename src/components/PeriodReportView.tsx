@@ -175,8 +175,9 @@ export function PeriodReportView({ report: r }: { report: PeriodReport }) {
         <div className="flex flex-col gap-3.5">
           <div className="card">
             <h3 className="font-display text-[15px] font-semibold mb-2">Holy Bistro</h3>
-            <div className="grid grid-cols-3 gap-2 text-[12.8px]">
+            <div className="grid grid-cols-2 gap-2 text-[12.8px]">
               <div><div className="text-inkMuted text-[11.5px]">Cash</div>{baht(r.bistro.cash)}</div>
+              <div><div className="text-inkMuted text-[11.5px]">Card</div>{baht(r.bistro.card)}</div>
               <div><div className="text-inkMuted text-[11.5px]">PromptPay</div>{baht(r.bistro.promptpay)}</div>
               <div><div className="text-inkMuted text-[11.5px]">Grab + LINE MAN</div>{baht(r.bistro.delivery)}</div>
             </div>

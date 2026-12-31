@@ -212,14 +212,14 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   const { data: bistroRows2 } = withBistro
     ? await admin
         .from("bistro_sales_daily")
-        .select("sale_date, cash, promptpay, grab, line_man")
+        .select("sale_date, cash, card, promptpay, grab, line_man")
         .eq("org_id", orgId)
         .gte("sale_date", range.from)
         .lte("sale_date", range.to)
     : { data: [] as any[] };
   const num = (v: unknown) => Number(v ?? 0) || 0;
   const bistroSales = (bistroRows2 ?? []).reduce(
-    (s: number, r: any) => s + num(r.cash) + num(r.promptpay) + num(r.grab) + num(r.line_man),
+    (s: number, r: any) => s + num(r.cash) + num(r.card) + num(r.promptpay) + num(r.grab) + num(r.line_man),
     0,
   );
   const rangeDays = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 864e5) + 1;
@@ -311,6 +311,7 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
       facts: [
         ...([
           ["Cash", "cash"],
+          ["Card", "card"],
           ["PromptPay", "promptpay"],
           ["Grab", "grab"],
           ["LINE MAN", "line_man"],
@@ -464,14 +465,17 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
   if (withBistro) {
     const bistroPay = payrollFor.get("bistro") ?? 0;
     allocated += bistro + bistroOwnExp + bistroPay;
-    const bNet = bistroSales - bistro - bistroOwnExp - bistroPay;
+    // Same card machine as the shop, so the bank keeps the same fee.
+    const bistroCard = (bistroRows2 ?? []).reduce((t: number, r: any) => t + num(r.card), 0);
+    const bistroCardFee = cardFeeOn(bistroCard);
+    const bNet = bistroSales - bistro - bistroOwnExp - bistroPay - bistroCardFee;
     units.push({
       key: "bistro",
       label: "Holy Bistro",
       kind: "bistro",
       sales: r2(bistroSales),
       gross: r2(bistroSales),
-      costs: r2(bistro + bistroOwnExp + bistroPay),
+      costs: r2(bistro + bistroOwnExp + bistroPay + bistroCardFee),
       net: r2(bNet),
       facts: [
         { label: "Sales", value: fmtTHB(bistroSales), sub: `${loggedDays} of ${rangeDays} days logged by staff` },
@@ -479,6 +483,9 @@ export async function loadFinance(supabase: SupabaseClient, admin: SupabaseClien
         { label: "Expenses logged for the bistro", value: neg(bistroOwnExp) },
         { label: "Staff salaries", value: neg(bistroPay), sub: bistroStaff.length ? bistroStaff.join(", ") : "no team member set to Holy Bistro" },
         { label: "Rent & electricity", value: neg(bistro), sub: "Holy Bistro's own, from the Monthly report" },
+        ...(bistroCardFee > 0
+          ? [{ label: "Card machine fees", value: neg(bistroCardFee), sub: `${(CARD_FEE_RATE * 100).toFixed(1)}% of ${fmtTHB(bistroCard)} card sales` }]
+          : []),
         { label: "Net profit", value: bNet < 0 ? neg(-bNet) : fmtTHB(bNet) },
       ],
     });

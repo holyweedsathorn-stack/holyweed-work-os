@@ -60,7 +60,7 @@ export type PeriodReport = {
     shared: number;
     largest: { date: string; description: string; amount: number; shop: string; by: string }[];
   };
-  bistro: { revenue: number; prevRevenue: number; cash: number; promptpay: number; delivery: number; daysLogged: number };
+  bistro: { revenue: number; prevRevenue: number; cash: number; card: number; promptpay: number; delivery: number; daysLogged: number };
   hostel: { checkIns: number; checkOuts: number; inHouse: number; bySource: { source: string; count: number }[] };
   flags: Flag[];
 };
@@ -166,7 +166,7 @@ export function recentPeriods(today = bangkokToday()) {
 type Sale = { branch_id: string; sale_date: string; revenue: number; cost: number | null; profit: number | null; bill_count: number | null; cash: number | null; card: number | null; promptpay: number | null; delivery: number | null; source: string | null };
 type StaffLog = { branch_id: string; sale_date: string; cash: number; card: number; promptpay: number; delivery: number; hostel_ota?: number | null; cash_counted: number };
 type Expense = { branch_id: string | null; expense_date: string; category: string; amount: number; description: string | null; logged_by_name: string; logged_by_user: string | null; paid_from: string | null };
-type Bistro = { sale_date: string; cash: number; promptpay: number; grab: number; line_man: number };
+type Bistro = { sale_date: string; cash: number; card: number; promptpay: number; grab: number; line_man: number };
 type Entry = { employee_id: string; branch_id: string; clock_in: string; clock_out: string | null };
 type Stay = { booking_source: string; checked_in_at: string; checked_out_at: string | null };
 
@@ -186,8 +186,8 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       admin.from("sales_daily").select("branch_id, revenue").eq("org_id", orgId).gte("sale_date", prev.from).lte("sale_date", prev.to),
       admin.from("shop_sales_log").select("branch_id, sale_date, cash, card, promptpay, delivery, hostel_ota, cash_counted").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
       admin.from("expense_entries").select("branch_id, expense_date, category, amount, description, logged_by_name, logged_by_user, paid_from").eq("org_id", orgId).gte("expense_date", from).lte("expense_date", to),
-      admin.from("bistro_sales_daily").select("sale_date, cash, promptpay, grab, line_man").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
-      admin.from("bistro_sales_daily").select("cash, promptpay, grab, line_man").eq("org_id", orgId).gte("sale_date", prev.from).lte("sale_date", prev.to),
+      admin.from("bistro_sales_daily").select("sale_date, cash, card, promptpay, grab, line_man").eq("org_id", orgId).gte("sale_date", from).lte("sale_date", to),
+      admin.from("bistro_sales_daily").select("cash, card, promptpay, grab, line_man").eq("org_id", orgId).gte("sale_date", prev.from).lte("sale_date", prev.to),
       admin.from("time_entries").select("employee_id, branch_id, clock_in, clock_out").eq("org_id", orgId).gte("clock_in", fromTs).lt("clock_in", toTs),
       admin.from("hostel_stays").select("booking_source, checked_in_at, checked_out_at").eq("org_id", orgId).gte("checked_in_at", fromTs).lt("checked_in_at", toTs),
       admin.from("hostel_stays").select("id", { count: "exact", head: true }).eq("org_id", orgId).gte("checked_out_at", fromTs).lt("checked_out_at", toTs),
@@ -343,7 +343,7 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
   }
 
   // Bistro.
-  const bistroRev = (r: Omit<Bistro, "sale_date">) => n(r.cash) + n(r.promptpay) + n(r.grab) + n(r.line_man);
+  const bistroRev = (r: Omit<Bistro, "sale_date">) => n(r.cash) + n(r.card) + n(r.promptpay) + n(r.grab) + n(r.line_man);
   const bistroDays = new Set(bistro.map((r) => r.sale_date));
   const bistroMissing = finishedDays.filter((d) => !bistroDays.has(d));
   if (bistroMissing.length && bistro.length + prevBistro.length > 0) {
@@ -373,6 +373,7 @@ export async function buildPeriodReport(orgId: string, period: Period): Promise<
       revenue: bistro.reduce((x, r) => x + bistroRev(r), 0),
       prevRevenue: prevBistro.reduce((x, r) => x + bistroRev(r), 0),
       cash: bistro.reduce((x, r) => x + n(r.cash), 0),
+      card: bistro.reduce((x, r) => x + n(r.card), 0),
       promptpay: bistro.reduce((x, r) => x + n(r.promptpay), 0),
       delivery: bistro.reduce((x, r) => x + n(r.grab) + n(r.line_man), 0),
       daysLogged: bistroDays.size,
